@@ -1,21 +1,21 @@
 {
   "iterations": 250000,
   "inputs": 500000,
-  "corpusSeeds": 450,
+  "corpusSeeds": 678,
   "corpusPresent": true,
   "rejectCodes": {
-    "EMPTY_NODE_ID": 91,
-    "INVALID_JSON": 357198,
-    "LIMIT_EXCEEDED": 17641,
-    "MISSING_FIELD": 56285,
-    "UNKNOWN_DU_CASE": 3389,
-    "WRONG_NODE_KIND": 5964,
-    "WRONG_TYPE": 53796
+    "EMPTY_NODE_ID": 53,
+    "INVALID_JSON": 379310,
+    "LIMIT_EXCEEDED": 17165,
+    "MISSING_FIELD": 48112,
+    "UNKNOWN_DU_CASE": 3494,
+    "WRONG_NODE_KIND": 5224,
+    "WRONG_TYPE": 41834
   },
-  "accepted": 5636,
-  "maxDecodeMs": 327.091,
-  "maxCanonicalAmplification": 1.968294229549778,
-  "elapsedSeconds": 380.4551007,
+  "accepted": 4808,
+  "maxDecodeMs": 112.972,
+  "maxCanonicalAmplification": 1.9839412709337003,
+  "elapsedSeconds": 156.7440165,
   "seed": "20260906",
   "config": "long",
   "host": "fuaran-go",
@@ -24,5 +24,5 @@
     "DecodeOp"
   ],
   "counterexamples": 0,
-  "generatedAt": "2026-09-06T21:57:52Z"
+  "generatedAt": "2026-11-28T23:36:54Z"
 }
