@@ -199,6 +199,11 @@ type walkState struct {
 	nodes     int
 	opDepth   int
 	itemDepth int
+	// kept, when non-nil, records every undeclared member the decode keeps
+	// (§15.8), against the innermost node being decoded (nodeAt). KeptMembers
+	// sets it; an ordinary decode leaves it nil and pays nothing for it.
+	kept   *[]KeptMember
+	nodeAt []keptOwner
 }
 
 func newWalkState() *walkState { return &walkState{} }

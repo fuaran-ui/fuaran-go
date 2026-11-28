@@ -21,7 +21,9 @@ import (
 //     canonical layout (canonical.FormatFiniteDouble); the specials NaN / ±Inf
 //     as quoted sentinels; -0 collapsed to 0 (rule 5);
 //   - strings escaped per rule 6 only (canonical.EscapeString);
-//   - no insignificant whitespace.
+//   - no insignificant whitespace;
+//   - no null member: a member holding Null (the decoded None of an optional
+//     slot) is omitted, never written as `null` (rule 4).
 //
 // Key comparison note: rule 2's "Ordinal" means UTF-16 code-unit order, which is
 // NOT what Go's sort.Strings gives — that is byte-wise over UTF-8, equal to
@@ -121,8 +123,10 @@ func appendObj(sb *strings.Builder, o Obj) error {
 		}
 	}
 	keys := make([]string, 0, len(o.Fields)+1)
-	for k := range o.Fields {
-		keys = append(keys, k)
+	for k, v := range o.Fields {
+		if _, null := v.(Null); !null {
+			keys = append(keys, k)
+		}
 	}
 	if o.Tag != "" {
 		keys = append(keys, "$type")
@@ -150,8 +154,10 @@ func appendObj(sb *strings.Builder, o Obj) error {
 func appendNode(sb *strings.Builder, n Node) error {
 	keys := make([]string, 0, len(n.Extras)+2)
 	keys = append(keys, "id", "kind")
-	for k := range n.Extras {
-		keys = append(keys, k)
+	for k, v := range n.Extras {
+		if _, null := v.(Null); !null {
+			keys = append(keys, k)
+		}
 	}
 	canonical.SortKeys(keys)
 	sb.WriteByte('{')

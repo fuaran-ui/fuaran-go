@@ -802,7 +802,7 @@ func decodeTextSource(w *walkState, raw any, path string) Value {
 	default:
 		return s.build(tag)
 	}
-	return s.buildStrict(tag)
+	return s.build(tag)
 }
 
 // decodeI18nArgs decodes a TextSource.I18n argument bag, discriminated BY
@@ -910,7 +910,7 @@ func decodeSelectOption(w *walkState, raw any, path string) Value {
 	s := newRecordSpec(w, expectObject(raw, path), path, &idl.RecordSelectOption)
 	s.field("label", decodeTextSource)
 	s.field("value", decodeString)
-	return s.buildStrict("")
+	return s.build("")
 }
 
 // selectOptionsStatic — the typed option-list payload; "<opaque>" → a tagged
@@ -968,7 +968,7 @@ func decodeMapMarker(w *walkState, raw any, path string) Value {
 	s.field("label", decodeTextSource)
 	s.field("latitude", expectNumber)
 	s.field("longitude", expectNumber)
-	return s.buildStrict("")
+	return s.build("")
 }
 
 // markerSeqStatic — both "<opaque>" and null → the empty typed array.
@@ -1048,7 +1048,7 @@ func decodeLocalFlushTrigger(w *walkState, raw any, path string) Value {
 	tag := dispatch(obj, path, flushTriggerCases, CodeUnknownDUCase)
 	// Every case is read from its rows (OnDebounce's milliseconds included);
 	// unknown members are dropped.
-	return newCaseSpec(w, obj, path, &idl.UnionLocalFlushTrigger, tag).buildStrict(tag)
+	return newCaseSpec(w, obj, path, &idl.UnionLocalFlushTrigger, tag).build(tag)
 }
 
 // decodeInvokeArgs — the [{"addr","value"}] scalar pairs of Binding.Invoke /
@@ -1061,7 +1061,7 @@ func decodeInvokeArgs(w *walkState, raw any, path string) Value {
 		s := newRecordSpec(w, expectObject(item, p), p, &idl.RecordInvokeArg)
 		s.field("addr", decodeString)
 		s.field("value", decodeString)
-		out[i] = s.buildStrict("")
+		out[i] = s.build("")
 	}
 	return out
 }
@@ -1427,7 +1427,7 @@ func decodeBindingTyped(w *walkState, raw any, path string, parse staticParser, 
 		// table row, so a new Binding case decodes typed on regeneration.
 		return s.build(tag)
 	}
-	return s.buildStrict(tag)
+	return s.build(tag)
 }
 
 // decodeTransformParams — Transform's [{ "from": <Binding>, "name": <string> }]
@@ -1461,7 +1461,7 @@ func decodeTransformParams(w *walkState, raw any, path string) Arr {
 			// inside the binding is at `params[i].from`.
 			s.set("from", decodeBinding(w, raw, p+".from"))
 		}
-		out[i] = s.buildStrict("")
+		out[i] = s.build("")
 	}
 	return out
 }
@@ -1533,7 +1533,7 @@ func decodeRangePair(w *walkState, raw any, path string) Value {
 		s := newRecordSpec(w, m, path, &idl.RecordRangePair)
 		s.field("max", expectNumber)
 		s.field("min", expectNumber)
-		return s.buildStrict("")
+		return s.build("")
 	}
 	if arr, ok := raw.([]any); ok && len(arr) == 2 {
 		return Obj{Fields: map[string]Value{
@@ -1612,7 +1612,7 @@ func decodeDateRangePair(w *walkState, raw any, path string) Value {
 		s.field("from", decodeString)
 		s.field("to", decodeString)
 		checkOrdered(s.fields["from"], s.fields["to"])
-		return s.buildStrict("")
+		return s.build("")
 	}
 	if arr, ok := raw.([]any); ok && len(arr) == 2 {
 		from := Str(expectString(arr[0], path+"[0]"))
@@ -1832,14 +1832,14 @@ func decodeAction(w *walkState, raw any, path string) Value {
 	default:
 		return s.build(tag)
 	}
-	return s.buildStrict(tag)
+	return s.build(tag)
 }
 
 // decodeCallResultTarget — Action.Call's `into`, read from its case's rows.
 func decodeCallResultTarget(w *walkState, raw any, path string) Value {
 	obj := expectObject(raw, path)
 	tag := dispatch(obj, path, callTargetCases, CodeUnknownDUCase)
-	return newCaseSpec(w, obj, path, &idl.UnionCallResultTarget, tag).buildStrict(tag)
+	return newCaseSpec(w, obj, path, &idl.UnionCallResultTarget, tag).build(tag)
 }
 
 // refuseNestedConfirm fails when a `Confirm` is reachable from `action`
@@ -1946,24 +1946,66 @@ func (s *spec) sentinel(key string) {
 func (s *spec) set(key string, v Value) { s.fields[key] = v }
 
 // build finishes the object: every table row the hand arm did not read is
-// decoded by its declared type, and the keys no row names are preserved
-// structurally (rule 2 tolerance).
+// decoded by its declared type, and every key no row names is an undeclared
+// member, KEPT on the object it was read from (WIRE_FORMAT §15.8, the ruling of
+// 2026-11-28). A key a row declares and the decode did not consume is a
+// host-only row (a "<closure>" sentinel, the legacy Button tooltip): declared,
+// so it is read and dropped, never kept. Every kind, record and union case
+// finishes here, so no position drops an undeclared member; the refusals the
+// specification enumerates (the near-miss sets, Print, the retired op members)
+// are raised before this point and stay refusals.
 func (s *spec) build(tag string) Obj {
 	s.decodeRemainingRows()
-	for k, v := range s.obj {
-		if !s.consumed[k] {
-			s.fields[k] = fromJSON(v)
+	for _, k := range ordinalKeys(s.obj) {
+		if s.consumed[k] {
+			continue
 		}
+		if _, declared := s.row(k); declared {
+			continue
+		}
+		s.w.keep(s.fields, k, s.obj[k], s.path+"."+k)
 	}
 	return Obj{Tag: tag, Fields: s.fields}
 }
 
-// buildStrict finishes a fully-typed shape: every table row the hand decoder
-// did not read is decoded by its declared type, and keys no row names are
-// dropped.
-func (s *spec) buildStrict(tag string) Obj {
-	s.decodeRemainingRows()
-	return Obj{Tag: tag, Fields: s.fields}
+// keep stores one undeclared member (§15.8): its value re-encodes canonically
+// as a structured payload (rule 12: keys sorted at every depth, numbers under
+// rule 5), and a member whose value is null, or holds a null at any depth, is
+// not kept: it is dropped, neither refused nor written back (rule 4).
+func (w *walkState) keep(fields map[string]Value, key string, raw any, path string) {
+	if holdsNull(raw) {
+		return
+	}
+	fields[key] = fromJSONStrict(w, raw, path)
+	if w.kept != nil {
+		top := keptOwner{path: "$"} // an op's own member: no node owns it
+		if len(w.nodeAt) > 0 {
+			top = w.nodeAt[len(w.nodeAt)-1]
+		}
+		*w.kept = append(*w.kept, KeptMember{NodeID: top.id, NodePath: top.path, Path: "$" + strings.TrimPrefix(path, top.path)})
+	}
+}
+
+// holdsNull reports whether a parsed JSON value is null or holds a null at any
+// depth.
+func holdsNull(raw any) bool {
+	switch t := raw.(type) {
+	case nil:
+		return true
+	case []any:
+		for _, item := range t {
+			if holdsNull(item) {
+				return true
+			}
+		}
+	case map[string]any:
+		for _, v := range t {
+			if holdsNull(v) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // ── Shared field decoders ───────────────────────────────────────────────────
@@ -1993,7 +2035,7 @@ func decodeCellFormat(w *walkState, raw any, path string) Value {
 		// The remaining cases read from their rows, unknown members preserved.
 		return s.build(tag)
 	}
-	return s.buildStrict(tag)
+	return s.build(tag)
 }
 
 func decodeColumnWidth(w *walkState, raw any, path string) Value {
@@ -2148,7 +2190,7 @@ func decodeSwitchCase(w *walkState, raw any, path string) Value {
 	} else {
 		s.set("when", decodeBinding(w, whenRaw, path+".when"))
 	}
-	return s.buildStrict("")
+	return s.build("")
 }
 
 func decodeSwitchCases(w *walkState, raw any, path string) Value {
@@ -2246,7 +2288,7 @@ func decodeChartAnnotationX(w *walkState, raw any, path string) (Value, string) 
 			s.set("iso", Str(iso))
 		}
 	}
-	return s.buildStrict(tag), iso
+	return s.build(tag), iso
 }
 
 // decodeChartAnnotationRange — a range band's PAIR (Phase 1492, §4l). The case
@@ -2311,7 +2353,7 @@ func decodeChartAnnotationRange(w *walkState, raw any, path string) Value {
 				"a range band runs from its earlier date to its later one, and this pair runs backwards; swapping the ends silently would draw a band the author did not describe")
 		}
 	}
-	return s.buildStrict(tag)
+	return s.build(tag)
 }
 
 // chartAnnotationFinite reads a float slot and NARROWS §7 at it. §7 admits the
@@ -2369,7 +2411,7 @@ func decodeChartAnnotation(w *walkState, raw any, path string) Value {
 	default:
 		return s.build(tag)
 	}
-	return s.buildStrict(tag)
+	return s.build(tag)
 }
 
 func decodeChartAnnotationArray(w *walkState, raw any, path string) Value {
@@ -2439,7 +2481,7 @@ func decodeGuestChannel(w *walkState, raw any, path string) Value {
 		s.set("direction", Str(direction))
 	}
 	s.field("messageShape", decodeString)
-	return s.buildStrict("")
+	return s.build("")
 }
 
 // ── Drawing (Phases 524 / 642) — closed Shape / CurveCommand DUs ────────────
@@ -2451,20 +2493,20 @@ func decodeGuestChannel(w *walkState, raw any, path string) Value {
 // ($.kind.shapes[0].$type / $.kind.shapes[0].commands[0].$type).
 
 func decodeViewBox(w *walkState, raw any, path string) Value {
-	return decodeRecordStrict(w, raw, path, &idl.RecordViewBox)
+	return decodeRecordOrdinal(w, raw, path, &idl.RecordViewBox)
 }
 
 func decodeDrawPoint(w *walkState, raw any, path string) Value {
-	return decodeRecordStrict(w, raw, path, &idl.RecordDrawPoint)
+	return decodeRecordOrdinal(w, raw, path, &idl.RecordDrawPoint)
 }
 
-// decodeRecordStrict reads a record whose every field decodes by its declared
+// decodeRecordOrdinal reads a record whose every field decodes by its declared
 // type, in Ordinal key order (the order the first of several defects is
-// reported at, WIRE_FORMAT.md section 29.3); unknown members are dropped.
-func decodeRecordStrict(w *walkState, raw any, path string, r *idl.Record) Value {
+// reported at, WIRE_FORMAT.md section 29.3); an undeclared member is kept.
+func decodeRecordOrdinal(w *walkState, raw any, path string, r *idl.Record) Value {
 	s := newRecordSpec(w, expectObject(raw, path), path, r)
 	s.readRowsOrdinal()
-	return s.buildStrict("")
+	return s.build("")
 }
 
 func decodeDrawPointArray(w *walkState, raw any, path string) Value {
@@ -2498,22 +2540,22 @@ func decodeDrawStyle(w *walkState, raw any, path string) Value {
 	// row read does.
 	s.field("rotation", expectNumber)
 	s.field("tip", decodeTextSource)
-	return s.buildStrict("")
+	return s.build("")
 }
 
 func decodeCurveCommand(w *walkState, raw any, path string) Value {
 	obj := expectObject(raw, path)
 	tag := dispatch(obj, path, curveCommandCases, CodeUnknownDUCase)
-	return decodeCaseStrict(w, obj, path, &idl.UnionCurveCommand, tag)
+	return decodeCaseOrdinal(w, obj, path, &idl.UnionCurveCommand, tag)
 }
 
-// decodeCaseStrict reads a union case whose every field decodes by its
+// decodeCaseOrdinal reads a union case whose every field decodes by its
 // declared type, in Ordinal key order (the order the first of several defects
-// is reported at, WIRE_FORMAT.md section 29.3); unknown members are dropped.
-func decodeCaseStrict(w *walkState, obj map[string]any, path string, u *idl.Union, tag string) Value {
+// is reported at, WIRE_FORMAT.md section 29.3); an undeclared member is kept.
+func decodeCaseOrdinal(w *walkState, obj map[string]any, path string, u *idl.Union, tag string) Value {
 	s := newCaseSpec(w, obj, path, u, tag)
 	s.readRowsOrdinal()
-	return s.buildStrict(tag)
+	return s.build(tag)
 }
 
 func decodeCurveCommandArray(w *walkState, raw any, path string) Value {
@@ -2533,7 +2575,7 @@ func decodeShape(w *walkState, raw any, path string) Value {
 	// absentLeniency); every other field follows in Ordinal key order.
 	s.field("style", decodeDrawStyle)
 	s.readRowsOrdinal()
-	return s.buildStrict(tag)
+	return s.build(tag)
 }
 
 func decodeShapeArray(w *walkState, raw any, path string) Value {
@@ -2847,7 +2889,7 @@ func decodeFormFieldKind(w *walkState, raw any, path string, ab controlAutoBind)
 	default:
 		return s.build(tag)
 	}
-	return s.buildStrict(tag)
+	return s.build(tag)
 }
 
 // decodeRatingMax — the scale floor (Phase 1130), a DECODE rule rather than a
@@ -2905,7 +2947,7 @@ func decodeCompareRule(w *walkState, raw any, path string) Value {
 	s := newRecordSpec(w, expectObject(raw, path), path, &idl.RecordCompareRule)
 	s.field("op", decodeCompareOp)
 	s.field("against", decodeBinding)
-	return s.buildStrict("")
+	return s.build("")
 }
 
 // decodeFieldRule — a field's declared constraint. Every slot is optional
@@ -2932,7 +2974,7 @@ func decodeFieldRule(w *walkState, raw any, path string) Value {
 	s.field("maxLength", decodeInt)
 	s.field("compare", decodeCompareRule)
 	s.field("message", decodeTextSource)
-	built := s.buildStrict("")
+	built := s.build("")
 
 	constrains := false
 	for _, k := range []string{"format", "pattern", "minLength", "maxLength", "compare"} {
@@ -2996,7 +3038,7 @@ func decodeFormField(w *walkState, raw any, path string) Value {
 	s.field("required", decodeBool)
 	s.field("help", decodeTextSource)
 	s.field("rule", decodeFieldRule)
-	return s.buildStrict("")
+	return s.build("")
 }
 
 func decodeFormFields(w *walkState, raw any, path string) Value {
@@ -3017,7 +3059,7 @@ func decodeFilterItem(w *walkState, raw any, path string) Value {
 		s.set("kind", decodeFormFieldKind(w, raw, path+".kind", controlAutoBind{filterChip: true, name: string(name)}))
 	}
 	s.field("label", decodeTextSource)
-	return s.buildStrict("")
+	return s.build("")
 }
 
 func decodeFilterItems(w *walkState, raw any, path string) Value {
@@ -3101,7 +3143,7 @@ func decodeTonedPill(w *walkState, obj map[string]any, path string) Value {
 	// restores the identity, and an aliased `Neutral` normalises to `Default` and
 	// then omits — two rules composing, in that order.
 	s.field("default", decodeTone)
-	return s.buildStrict("TonedPill")
+	return s.build("TonedPill")
 }
 
 // decodeCellKindErased — a column's cell kind. Closure-bearing cases normalise
@@ -3126,12 +3168,12 @@ func decodeCellKindErased(w *walkState, raw any, path string) Value {
 	// required one admits absence, absentLeniency; an optional one is carried
 	// exactly when written), labels as TextSource, ButtonGroup's buttons as
 	// ButtonGroupItem records. Unknown members are dropped.
-	return decodeCaseStrict(w, obj, path, &idl.UnionCellKindErased, tag)
+	return decodeCaseOrdinal(w, obj, path, &idl.UnionCellKindErased, tag)
 }
 
 // decodeButtonGroupItem — one ButtonGroup button, read from its record's rows.
 func decodeButtonGroupItem(w *walkState, raw any, path string) Value {
-	return decodeRecordStrict(w, raw, path, &idl.RecordButtonGroupItem)
+	return decodeRecordOrdinal(w, raw, path, &idl.RecordButtonGroupItem)
 }
 
 // nearMiss — decode-time didactics for the grid-behaviour family's NEAR MISSES.
@@ -3255,7 +3297,7 @@ func decodeColumnErased(w *walkState, raw any, path string) Value {
 	s.field("sortable", decodeBool)
 	s.field("editable", decodeBool)
 	s.field("field", decodeString)
-	return s.buildStrict("")
+	return s.build("")
 }
 
 func decodeColumns(w *walkState, raw any, path string) Value {
@@ -3277,7 +3319,7 @@ func decodeDefaultSort(w *walkState, raw any, path string) Value {
 	s := newRecordSpec(w, expectObject(raw, path), path, &idl.RecordDefaultSort)
 	s.field("column", decodeHeaderIndex)
 	s.field("direction", enumDecoder(sortDirectionCases, "direction", noAliases))
-	return s.buildStrict("")
+	return s.build("")
 }
 
 // decodeHeaderIndex — a DefaultSort column: a non-negative header index.
@@ -3316,7 +3358,7 @@ func decodeStaticRows(w *walkState, raw any, path string) Value {
 		rows, _ := obj["rows"].([]any)
 		return decodeTableCitations(w, raw, path, rows)
 	})
-	return s.buildStrict("")
+	return s.build("")
 }
 
 // decodeTableCoordinate — a cited cell's row or column: a non-negative integer,
@@ -3335,7 +3377,7 @@ func decodeTableCitation(w *walkState, raw any, path string) Obj {
 	s.field("label", decodeTextSource)
 	s.field("reference", decodeString)
 	s.field("row", decodeTableCoordinate)
-	return s.buildStrict("")
+	return s.build("")
 }
 
 // decodeTableCitations — Phase 2592 (WIRE_FORMAT.md §3.6.33). Absent is the one
@@ -3401,7 +3443,7 @@ func decodeSrcSet(w *walkState, raw any, path string) Value {
 		s := newRecordSpec(w, expectObject(item, p), p, &idl.RecordSrcSetEntry)
 		s.field("src", decodeBindingString)
 		s.field("width", decodePositiveInt)
-		out[i] = s.buildStrict("")
+		out[i] = s.build("")
 	}
 	return out
 }
@@ -3433,7 +3475,7 @@ func decodeTracks(w *walkState, raw any, path string) Value {
 		// truthiness would disagree about which caption track opens, which is a
 		// difference the reader meets on the first frame.
 		s.field("default", decodeBool)
-		out[i] = s.buildStrict("")
+		out[i] = s.build("")
 	}
 	return out
 }
@@ -3454,10 +3496,8 @@ func decodeTracks(w *walkState, raw any, path string) Value {
 // The path carries the ARRAY INDEX (`$.kind.tabHeaders[1].label`), so a document
 // with four headers names the one at fault — the `decodeTracks` convention.
 //
-// `buildStrict` closes the record, dropping an unconsumed key rather than
-// carrying it: a `TabHeader` is a closed record in the IDL, and the reference and
-// Python hosts both build it closed. Tolerance for a later spec version's
-// additions lives on the KIND, one level out.
+// An undeclared member of a header is kept on the header it was read from
+// (WIRE_FORMAT §15.8), as at every other position.
 func decodeTabHeaders(w *walkState, raw any, path string) Value {
 	arr := expectArray(raw, path)
 	out := make(Arr, len(arr))
@@ -3467,7 +3507,7 @@ func decodeTabHeaders(w *walkState, raw any, path string) Value {
 		s.field("label", decodeTextSource)
 		s.field("icon", decodeString)
 		s.field("disabled", decodeBindingBool)
-		out[i] = s.buildStrict("")
+		out[i] = s.build("")
 	}
 	return out
 }
@@ -3518,7 +3558,7 @@ func decodeTreeItems(w *walkState, raw any, path string) Value {
 		// top-level reject vector and fails `reject-tree-nested-item-missing-id`.
 		s.field("children", decodeTreeItems)
 		s.field("icon", decodeString)
-		out[i] = s.buildStrict("")
+		out[i] = s.build("")
 		w.exitItem()
 	}
 	return out
@@ -3556,9 +3596,9 @@ func decodeUploadDestination(w *walkState, raw any, path string) Value {
 // emission. That is stronger than a default of `false`: a slot that defaults
 // to off is one a document can switch on, and there is no document this format
 // wants to be able to state in which a page begins making sound unbidden. The
-// arm below therefore reads NOTHING for Audio, and `buildStrict` drops a
-// stray `autoplay` key rather than carrying it — the value has nowhere to
-// land, which is exactly what the spec says happens to it.
+// arm below therefore reads NOTHING for Audio: a stray `autoplay` key on an
+// Audio is an undeclared member, kept on re-encode and never read (§15.8), so
+// the value still has nowhere to land in what this host renders.
 func decodeMediaKind(w *walkState, raw any, path string) Value {
 	obj := expectObject(raw, path)
 	tag := dispatch(obj, path, mediaKindCases, CodeUnknownDUCase)
@@ -3575,7 +3615,7 @@ func decodeMediaKind(w *walkState, raw any, path string) Value {
 	default:
 		return s.build(tag)
 	}
-	return s.buildStrict(tag)
+	return s.build(tag)
 }
 
 // kindBuilders holds the typed per-kind decoders. Kinds absent here (and from
@@ -3621,7 +3661,7 @@ func decodeMarkdownCitation(w *walkState, raw any, path string) Obj {
 	s.field("label", decodeTextSource)
 	s.field("name", decodeCitationName)
 	s.field("reference", decodeString)
-	return s.buildStrict("")
+	return s.build("")
 }
 
 // decodeMarkdownCitations — Phase 2591. Absent is the one spelling of none, so an
@@ -4293,11 +4333,6 @@ func (handArms) armCustom(w *walkState, obj map[string]any, path string) Obj {
 // step has no position; the vocabulary now declares the position, and
 // `lenient/lenient-2300-declared-default-bindings.json` pins the explicit
 // form normalising away. `wire/tabs_stepper_test.go` carries the pin.)
-//
-// `buildStrict` is deliberately NOT used on the kind: an unknown key there
-// is still preserved structurally (§2 rule 2 tolerance). Strictness is
-// applied one level in, inside `TabHeader`, where the reference and the
-// Python host both build a closed record.
 func (handArms) armTabs(w *walkState, obj map[string]any, path string) Obj {
 	s := newKindSpec(w, obj, path, &idl.KindTabs)
 	s.field("activeIndex", decodeBindingInt)
@@ -4442,7 +4477,7 @@ func decodeBoxLayout(w *walkState, raw any, path string) Value {
 	default:
 		return s.build(tag)
 	}
-	return s.buildStrict(tag)
+	return s.build(tag)
 }
 
 // decodeColumnCount — Masonry's cols: a positive integer.
@@ -4469,11 +4504,10 @@ func decodeBox(w *walkState, obj map[string]any, path string) Obj {
 	// truthiness read would honour `"no"`.
 	s.field("breakBefore", decodeBool)
 	s.field("keepTogether", decodeBool)
-	return s.buildStrict("Box")
+	return s.build("Box")
 }
 
-// armBox — Box decodes with its own strict reader: an unknown key is dropped,
-// not preserved.
+// armBox — Box decodes with its own reader (decodeBox).
 func (handArms) armBox(w *walkState, obj map[string]any, path string) Obj {
 	return decodeBox(w, obj, path)
 }
@@ -4613,7 +4647,7 @@ func decodeAccessibility(w *walkState, raw any, path string) Obj {
 	// TextSource (bare-string canonical for a literal, as tooltip). Inert to every
 	// visual renderer — it must reach no attribute and no visible text.
 	s.field("speak", decodeTextSource)
-	return s.buildStrict("")
+	return s.build("")
 }
 
 func decodeState(w *walkState, raw any, path string) Obj {
@@ -4622,7 +4656,7 @@ func decodeState(w *walkState, raw any, path string) Obj {
 	s.field("onEmpty", decodeSingleNode)
 	// The rendering closure is opaque — the canonical form is the sentinel.
 	s.field("onError", decodeClosure)
-	return s.buildStrict("")
+	return s.build("")
 }
 
 // decodeNodeValue decodes a node envelope, applying the §8 NodeId invariants.
@@ -4645,6 +4679,10 @@ func decodeNodeValue(w *walkState, raw any, path string) Node {
 	}
 	if id == "" {
 		fail(CodeEmptyNodeID, path+".id", "id must be a non-empty string")
+	}
+	if w.kept != nil {
+		w.nodeAt = append(w.nodeAt, keptOwner{id: id, path: path})
+		defer func() { w.nodeAt = w.nodeAt[:len(w.nodeAt)-1] }()
 	}
 
 	rawKind, ok := obj["kind"]
@@ -4698,5 +4736,23 @@ func decodeNodeValue(w *walkState, raw any, path string) Node {
 	if raw, ok := obj["fallback"]; ok {
 		extras["fallback"] = decodeNodeValue(w, raw, path+".fallback")
 	}
+	// §15.8 — an envelope member the envelope does not declare is kept beside
+	// the declared sections; a declared host-only row (motion, extraAttributes,
+	// keptMembers) is read and dropped.
+	for _, k := range ordinalKeys(obj) {
+		if !envelopeDeclared[k] {
+			w.keep(extras, k, obj[k], path+"."+k)
+		}
+	}
 	return Node{ID: id, Kind: kind, Extras: extras}
 }
+
+// envelopeDeclared is every member the node envelope declares: id, kind and the
+// table's rows, host-only rows included.
+var envelopeDeclared = func() map[string]bool {
+	declared := map[string]bool{"id": true, "kind": true}
+	for _, f := range idl.NodeFields {
+		declared[f.Name] = true
+	}
+	return declared
+}()

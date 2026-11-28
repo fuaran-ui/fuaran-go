@@ -50,12 +50,39 @@ func init() {
 
 // ValidateNode walks a node tree, returning any structural findings (an empty
 // slice means the tree is clean).
+//
+// The rules read the tree WITHOUT its kept members (WIRE_FORMAT §15.8): a member
+// an object's shape does not declare is never read, so no rule can fire on what
+// one holds. Each kept member is reported once, as FUARAN175.
 func ValidateNode(node wire.Node) []Finding {
 	var findings []Finding
 	seen := make(map[string]bool)
+	kept, err := wire.KeptMembers(node)
+	if err == nil {
+		node = wire.WithoutKept(node, kept)
+	}
 	walk(node, "$", &findings, seen)
 	checkFilterEdges(node, &findings)
+	reportKeptMembers(kept, &findings)
 	return findings
+}
+
+// reportKeptMembers reports each member the tree carries that its object's shape
+// does not declare (WIRE_FORMAT §15.8): kept on re-encode and never read, so an
+// author's misspelt or misplaced member would otherwise round-trip unremarked.
+// FUARAN175 is a Warning, never an Error: keeping is the format's rule. (A tree
+// that does not encode and decode has no declared shape to measure against, and
+// the decoder's own refusal is the finding for it.)
+func reportKeptMembers(kept []wire.KeptMember, findings *[]Finding) {
+	for _, m := range kept {
+		*findings = append(*findings, Finding{
+			Code: "FUARAN175", Path: m.NodePath + strings.TrimPrefix(m.Path, "$"),
+			Message: fmt.Sprintf("node '%s' carries '%s', a member its shape does not declare — it is kept on re-encode "+
+				"and never read here (WIRE_FORMAT 15.8); drop it, or check the spelling against the declared members "+
+				"(Phase 2880)", m.NodeID, m.Path),
+			Severity: SeverityWarning,
+		})
+	}
 }
 
 func walk(node wire.Node, path string, findings *[]Finding, seen map[string]bool) {

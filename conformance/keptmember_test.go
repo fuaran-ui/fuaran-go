@@ -7,11 +7,14 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 	"testing"
 
+	"github.com/fuaran-ui/fuaran-go/aitools"
 	"github.com/fuaran-ui/fuaran-go/diff"
 	"github.com/fuaran-ui/fuaran-go/internal/corpusroot"
 	"github.com/fuaran-ui/fuaran-go/ops"
+	"github.com/fuaran-ui/fuaran-go/renderer"
 	"github.com/fuaran-ui/fuaran-go/validator"
 	"github.com/fuaran-ui/fuaran-go/wire"
 )
@@ -348,5 +351,49 @@ func TestKeptMemberDiffFloors(t *testing.T) {
 				t.Errorf("%s: Apply(Diff(before, after), before) != after\n got  %s\n want %s", id, got, want)
 			}
 		})
+	}
+}
+
+// A kept member carries no content past a gate (§15.8 "Gates"): the default
+// decoder accepts it, the renderer never reads it, the validator never walks it
+// as the node it looks like (only FUARAN175 names it), the introspection
+// surface lists no binding it holds, and no op addresses it.
+// Each member below would be refused, sanitised or validated were it declared.
+func TestKeptMemberPassesNoGateThatWouldRefuseItDeclared(t *testing.T) {
+	const doc = `{"id":"a","kind":{"$type":"Heading","level":2,"text":"Hi",` +
+		`"xxx":{"$type":"State","key":"secret"},` +
+		`"zzz":{"$type":"Markdown","text":"<script>alert(1)</script> [x](javascript:alert(2))"}},` +
+		`"yyy":{"id":"","kind":{"$type":"Mount","url":"https://evil.example/guest"}}}`
+	n, err := wire.DecodeNode(doc)
+	if err != nil {
+		t.Fatalf("the default decoder refused an undeclared member: %v", err)
+	}
+	html, err := renderer.RenderHTML(n, renderer.BindingSources{})
+	if err != nil {
+		t.Fatalf("RenderHTML: %v", err)
+	}
+	for _, leaked := range []string{"script", "alert", "javascript", "evil.example", "Mount"} {
+		if strings.Contains(html, leaked) {
+			t.Errorf("a kept member reached the rendered output (%q): %s", leaked, html)
+		}
+	}
+	var codes []string
+	for _, f := range validator.ValidateNode(n) {
+		codes = append(codes, f.Code+" "+f.Path)
+	}
+	if want := []string{"FUARAN175 $.kind.xxx", "FUARAN175 $.kind.zzz", "FUARAN175 $.yyy"}; strings.Join(codes, "|") != strings.Join(want, "|") {
+		t.Errorf("validator findings %v, want only the two FUARAN175 warnings %v", codes, want)
+	}
+	for _, slot := range aitools.BindingSlots(n) {
+		if strings.HasPrefix(slot.Slot, "xxx") {
+			t.Errorf("the introspection surface lists a kept member as a binding slot: %+v", slot)
+		}
+	}
+	for _, path := range []string{"zzz", "zzz.text", "yyy", "xxx"} {
+		op := wire.Obj{Tag: "UpdateProp", Fields: map[string]wire.Value{"path": wire.Str(path), "target": wire.Str("a"), "value": wire.Str("x")}}
+		var ae *ops.ApplyError
+		if _, err := ops.Apply(op, n); !errors.As(err, &ae) {
+			t.Errorf("UpdateProp %s named a kept member and applied", path)
+		}
 	}
 }

@@ -83,6 +83,10 @@ func decodeOpList(w *walkState, raw any, path string) Value {
 // package-level composite literal would report as an initialization cycle.
 var opFields map[string][]opField
 
+// opDeclared is every member each op declares, host-only rows included: a key
+// outside it is the op's own undeclared member, kept (§15.8).
+var opDeclared map[string]map[string]bool
+
 type opField struct {
 	name     string
 	required bool
@@ -100,9 +104,13 @@ var opFieldOverrides = map[string]fieldDecoder{
 func init() {
 	opFieldOverrides["Batch.ops"] = decodeOpList
 	opFields = make(map[string][]opField, len(idl.Ops))
+	opDeclared = make(map[string]map[string]bool, len(idl.Ops))
 	for _, op := range idl.Ops {
 		fields := make([]opField, 0, len(op.Fields))
+		declared := make(map[string]bool, len(op.Fields))
+		opDeclared[op.Tag] = declared
 		for _, f := range op.Fields {
+			declared[f.Name] = true
 			if f.Optionality == idl.HostOnly {
 				continue
 			}
@@ -170,6 +178,13 @@ func decodeOpValue(w *walkState, raw any, path string) Obj {
 			fields[f.name] = f.dec(w, raw, path+"."+f.name)
 		} else if f.required {
 			fail(CodeMissingField, path+"."+f.name, "missing required field '"+f.name+"'")
+		}
+	}
+	// §15.8 — the op's own undeclared member is kept on the op object (a host-only
+	// row is declared, and read and dropped).
+	for _, k := range ordinalKeys(obj) {
+		if k != "$type" && !opDeclared[tag][k] {
+			w.keep(fields, k, obj[k], path+"."+k)
 		}
 	}
 	return Obj{Tag: tag, Fields: fields}

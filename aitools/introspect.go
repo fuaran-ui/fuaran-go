@@ -116,8 +116,13 @@ func sortedKeys(fields map[string]wire.Value) []string {
 
 // BindingSlots returns every data-bound slot in the node's kind, in Ordinal
 // field order, with a dotted field path. Recurses through record objects +
-// arrays but NOT into a nested Node (those belong to the child).
+// arrays but NOT into a nested Node (those belong to the child), and never into
+// a kept member (WIRE_FORMAT §15.8): one is never read or bound, so a binding
+// it holds is no slot of the node's.
 func BindingSlots(node wire.Node) []BindingSlot {
+	if kept, err := wire.KeptMembers(node); err == nil {
+		node = wire.WithoutKept(node, wire.OwnKept(kept))
+	}
 	var slots []BindingSlot
 	var walk func(value wire.Value, path string)
 	walk = func(value wire.Value, path string) {

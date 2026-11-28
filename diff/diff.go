@@ -195,6 +195,31 @@ func replaceRoot(node wire.Node) wire.Obj {
 	return wire.Obj{Tag: "ReplaceRoot", Fields: map[string]wire.Value{"node": node}}
 }
 
+func editNode(node wire.Node) wire.Obj {
+	return wire.Obj{Tag: "EditNode", Fields: map[string]wire.Value{"newKind": node.Kind, "target": wire.Str(node.ID)}}
+}
+
+// keptKindOnly reports whether a and b, which differ, differ only in the kept
+// members of their own kind: the same envelope, and the same kind once each
+// drops the undeclared members that belong to the node itself (a child's kept
+// members are the child's, and a change there is the child's to lower).
+func keptKindOnly(a, b wire.Node) bool {
+	if a.Kind.Tag != b.Kind.Tag || encode(wire.Node{ID: a.ID, Kind: b.Kind, Extras: a.Extras}) != encode(b) {
+		return false
+	}
+	return encode(withoutOwnKept(wire.Node{ID: a.ID, Kind: a.Kind})) == encode(withoutOwnKept(wire.Node{ID: b.ID, Kind: b.Kind}))
+}
+
+// withoutOwnKept is n without the kept members of its own (a tree that does not
+// re-decode keeps them, so it is never taken for a kept-only change).
+func withoutOwnKept(n wire.Node) wire.Node {
+	kept, err := wire.KeptMembers(n)
+	if err != nil {
+		return n
+	}
+	return wire.WithoutKept(n, wire.OwnKept(kept))
+}
+
 func removeNode(target string) wire.Obj {
 	return wire.Obj{Tag: "RemoveNode", Fields: map[string]wire.Value{"target": wire.Str(target)}}
 }
@@ -245,6 +270,14 @@ func diffNode(a, b wire.Node, parent *seat, script *[]wire.Obj) {
 	faceted := withFacetsOf(a, b)
 	if encode(faceted) == encode(b) {
 		*script = append(*script, facetEdits(a, b)...) // the facets are the only difference
+		return
+	}
+	// The EditNode floor (WIRE_FORMAT §15.8, D45): a change confined, beside the
+	// facets, to the kind's own kept members has no field-level op, so the new
+	// kind is carried whole, then the facets that moved.
+	if keptKindOnly(faceted, b) {
+		*script = append(*script, editNode(b))
+		*script = append(*script, facetEdits(a, b)...)
 		return
 	}
 	ak, aOK := ops.OrderedChildren(a)

@@ -57,9 +57,11 @@ func TestCanonicalStringEscaping(t *testing.T) {
 }
 
 func TestObjKeysSortedTypeFirst(t *testing.T) {
+	// A Null member (a decoded None) is omitted, never written as null (rule 4,
+	// WIRE_FORMAT §15.8: no output of a conformant encoder holds a null).
 	obj := Obj{Tag: "Static", Fields: map[string]Value{"value": Int(1), "b": Bool(true), "a": Null{}}}
 	got := mustEncode(t, obj)
-	want := `{"$type":"Static","a":null,"b":true,"value":1}`
+	want := `{"$type":"Static","b":true,"value":1}`
 	if got != want {
 		t.Errorf("encoded obj = %q, want %q", got, want)
 	}
