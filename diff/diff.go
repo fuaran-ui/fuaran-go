@@ -30,6 +30,11 @@
 // two restyles of different members of one node carry disjoint member sets
 // wherever they were recorded.
 //
+// A change confined to a node's kept members (WIRE_FORMAT §15.8, members its
+// shape does not declare) has no field-level op: inside its kind it lowers to
+// the EditNode floor, the op carrying the new kind with its kept members; on its
+// envelope it takes the whole-node replacement above, like any envelope change.
+//
 // The recursion descends through the kinds the apply engine addresses
 // structurally — the kinds whose generated idl.json table carries an ordered
 // list-of-nodes slot (ops.OrderedChildren, the structural reach the apply

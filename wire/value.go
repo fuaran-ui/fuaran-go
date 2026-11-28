@@ -38,7 +38,9 @@ type Bool bool
 
 // Null is a JSON null. The wire model has no null in structured positions
 // (rule 12); it survives only inside the sanctioned obj-erased seams (a
-// Binding.Static payload, WIRE_FORMAT.md §5).
+// Binding.Static payload, WIRE_FORMAT.md §5) and as the decoded None of an
+// optional slot. The encoder omits a member holding it rather than writing
+// `null` (rule 4), and a kept member holding one is never kept (§15.8).
 type Null struct{}
 
 // Arr is an ordered array of wire values (rule 3: source order is preserved).
