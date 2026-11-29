@@ -150,9 +150,13 @@ func asInt(v wire.Value) (int, bool) {
 }
 
 // patchStyle applies a Phase 2291 StyleDelta over a node's CURRENT style (an
-// absent slot is the default record): every member the delta names replaces
-// the node's value and every other member is carried through.
+// absent slot is the default record): every declared member the delta names
+// replaces the node's value and every other member is carried through, the
+// node's kept style members included. A member the delta carries undeclared
+// stays on the op and is moved onto no node (WIRE_FORMAT §15.8, ruled
+// 2026-11-29).
 func patchStyle(n wire.Node, delta wire.Obj) wire.Node {
+	identity := wire.StyleIdentity()
 	merged := make(map[string]wire.Value)
 	if current, ok := n.Extras["style"].(wire.Obj); ok {
 		for k, v := range current.Fields {
@@ -160,20 +164,25 @@ func patchStyle(n wire.Node, delta wire.Obj) wire.Node {
 		}
 	}
 	for k, v := range delta.Fields {
-		merged[k] = v
+		if _, declared := identity[k]; declared {
+			merged[k] = v
+		}
 	}
 	return storeStyle(n, merged)
 }
 
 // storeStyle stores a style record in the decoder's omitted-when-default form:
-// every member at its identity is dropped, and a record equal to the default
-// record is stored as the ABSENT slot (WIRE_FORMAT §3.1), never an empty
-// `style` object. UpdateStyle and PatchStyle both store through it.
+// every declared member at its identity is dropped, and a record left with no
+// member is stored as the ABSENT slot (WIRE_FORMAT §3.1), never an empty
+// `style` object. A kept member (§15.8) is stored as it is, so a style holding
+// one is written with it. UpdateStyle (whose value brings its own kept members,
+// in place of the node's) and PatchStyle both store through it.
 func storeStyle(n wire.Node, members map[string]wire.Value) wire.Node {
 	identity := wire.StyleIdentity()
 	kept := make(map[string]wire.Value, len(members))
 	for k, v := range members {
-		if s, ok := asStr(v); !ok || s != identity[k] {
+		id, declared := identity[k]
+		if s, ok := asStr(v); !declared || !ok || s != id {
 			kept[k] = v
 		}
 	}

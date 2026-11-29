@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -166,5 +168,188 @@ func TestTheEncoderNeverWritesANullMember(t *testing.T) {
 	}
 	if strings.Contains(got, "null") {
 		t.Errorf("a Null envelope member was written: %s", got)
+	}
+}
+
+// Phase 2893 — every position of the corpus's node fixtures keeps an undeclared
+// member (WIRE_FORMAT §15.8, ruled 2026-11-28 and 2026-11-29). For every object
+// of every nodes/ fixture, one undeclared member is placed on it (A: the fixture
+// as it stands) and, where the object is not the root, on the object reduced to
+// its minimal form (B: {} or its $type alone, the form the encoder omits at a
+// default). Each decode either refuses (an enumerated refusal: the Print arm, an
+// open map whose entry is ill-typed) or re-encodes with the member exactly once.
+// The one exception is the one §15.8 states for this host: the hosted slot, a
+// Transform binding and an Expr binding, pipeline stages and expressions
+// included, decoded by the column codec that owns them (§3.6.26).
+
+const positionProbe = `"zzProbe":1`
+
+type probeStep struct {
+	key   string
+	index int
+}
+
+func (s probeStep) String() string {
+	if s.key != "" {
+		return s.key
+	}
+	return strconv.Itoa(s.index)
+}
+
+// probeObjects lists every object of a parsed document by its path, the root first.
+func probeObjects(v any, path []probeStep, acc *[][]probeStep) {
+	switch t := v.(type) {
+	case map[string]any:
+		*acc = append(*acc, append([]probeStep(nil), path...))
+		for k, child := range t {
+			probeObjects(child, append(path, probeStep{key: k}), acc)
+		}
+	case []any:
+		for i, child := range t {
+			probeObjects(child, append(path, probeStep{index: i}), acc)
+		}
+	}
+}
+
+func probeParse(t *testing.T, text string) any {
+	t.Helper()
+	d := json.NewDecoder(strings.NewReader(text))
+	d.UseNumber()
+	var v any
+	if err := d.Decode(&v); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	return v
+}
+
+func probeAt(v any, path []probeStep) any {
+	for _, s := range path {
+		if s.key != "" {
+			v = v.(map[string]any)[s.key]
+		} else {
+			v = v.([]any)[s.index]
+		}
+	}
+	return v
+}
+
+// probeInHostedSlot reports whether the object at path is, or lies inside, a
+// Transform or Expr binding case.
+func probeInHostedSlot(doc any, path []probeStep) bool {
+	for n := 0; n <= len(path); n++ {
+		if o, ok := probeAt(doc, path[:n]).(map[string]any); ok {
+			if tag, _ := o["$type"].(string); tag == "Transform" || tag == "Expr" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// probeReplacing returns the document text with the object at path replaced by f of it.
+func probeReplacing(t *testing.T, text string, path []probeStep, f func(map[string]any) map[string]any) string {
+	t.Helper()
+	doc := probeParse(t, text)
+	if len(path) == 0 {
+		doc = f(doc.(map[string]any))
+	} else {
+		parent := probeAt(doc, path[:len(path)-1])
+		last := path[len(path)-1]
+		if last.key != "" {
+			m := parent.(map[string]any)
+			m[last.key] = f(m[last.key].(map[string]any))
+		} else {
+			a := parent.([]any)
+			a[last.index] = f(a[last.index].(map[string]any))
+		}
+	}
+	out, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	return string(out)
+}
+
+func probeWith(o map[string]any) map[string]any {
+	o["zzProbe"] = json.Number("1")
+	return o
+}
+
+func probeMinimal(o map[string]any) map[string]any {
+	m := map[string]any{}
+	if tag, ok := o["$type"]; ok {
+		m["$type"] = tag
+	}
+	return m
+}
+
+// probeCount decodes and re-encodes text: -1 when the decode refuses, else the
+// number of probe members the re-encoding holds.
+func probeCount(text string) int {
+	n, err := DecodeNode(text)
+	if err != nil {
+		return -1
+	}
+	out, err := EncodeNode(n)
+	if err != nil {
+		return -1
+	}
+	return strings.Count(out, positionProbe)
+}
+
+// probeDroppedPositions lists every position of every node fixture that does not
+// keep its probe member outside the hosted slot, as "fixture variant path".
+func probeDroppedPositions(t *testing.T, corpus string) (dropped []string, checked int) {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(corpus, "nodes", "*.json"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no nodes/ fixtures under %s: %v", corpus, err)
+	}
+	sort.Strings(files)
+	for _, file := range files {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("reading %s: %v", file, err)
+		}
+		text := strings.TrimSuffix(string(raw), "\n")
+		doc := probeParse(t, text)
+		name := strings.TrimSuffix(filepath.Base(file), ".json")
+		var objects [][]probeStep
+		probeObjects(doc, nil, &objects)
+		for _, path := range objects {
+			if probeInHostedSlot(doc, path) {
+				continue
+			}
+			parts := make([]string, len(path))
+			for i, s := range path {
+				parts[i] = s.String()
+			}
+			where := strings.Join(parts, ".")
+			checked++
+			if c := probeCount(probeReplacing(t, text, path, probeWith)); c >= 0 && c != 1 {
+				dropped = append(dropped, name+" A "+where)
+			}
+			if len(path) == 0 {
+				continue
+			}
+			if _, err := DecodeNode(probeReplacing(t, text, path, probeMinimal)); err != nil {
+				continue
+			}
+			reduced := func(o map[string]any) map[string]any { return probeWith(probeMinimal(o)) }
+			if c := probeCount(probeReplacing(t, text, path, reduced)); c >= 0 && c != 1 {
+				dropped = append(dropped, name+" B "+where)
+			}
+		}
+	}
+	return dropped, checked
+}
+
+func TestEveryPositionOfTheNodeFixturesKeepsAnUndeclaredMember(t *testing.T) {
+	dropped, checked := probeDroppedPositions(t, corpusroot.ForTest(t))
+	if checked < 1000 {
+		t.Fatalf("only %d positions were checked", checked)
+	}
+	for _, d := range dropped {
+		t.Errorf("an undeclared member is dropped outside the 15.8 exceptions: %s", d)
 	}
 }

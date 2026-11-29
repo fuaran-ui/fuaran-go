@@ -4451,8 +4451,17 @@ func decodeBoxLayout(w *walkState, raw any, path string) Value {
 		if !hasCols && !hasColumns && !hasTemplate {
 			// §3.6 shape coercion: a Grid with NO column spec is the CSS
 			// auto-grid prior — the language's Auto (responsive auto-tile).
-			// Accept-and-canonicalise.
-			return Obj{Tag: "Auto", Fields: map[string]Value{}}
+			// Accept-and-canonicalise. The Auto is the same object re-spelled,
+			// so a member Grid does not declare is kept on it (§15.8, ruled
+			// 2026-11-29); Grid's own rows have no place on Auto and go.
+			fields := map[string]Value{}
+			for _, k := range ordinalKeys(obj) {
+				if _, declared := s.row(k); declared || k == "$type" || k == "columns" {
+					continue
+				}
+				w.keep(fields, k, obj[k], path+"."+k)
+			}
+			return Obj{Tag: "Auto", Fields: fields}
 		}
 		if !hasCols && !hasColumns {
 			// templateColumns present ⇒ cols is documented-ignored, so an
@@ -4572,15 +4581,25 @@ func init() {
 }
 
 // decodeStyleMembers decodes every SemanticStyle member present in obj,
-// default tokens included. Unknown keys are ignored (rule 2).
-func decodeStyleMembers(w *walkState, obj map[string]any, path string) map[string]Value {
+// default tokens included, and reports how many declared members it read. A
+// key the record does not declare is an undeclared member, KEPT on the style
+// object it was read from (WIRE_FORMAT §15.8; Phase 2893), as on every other
+// record: one whose value holds a null is dropped.
+func decodeStyleMembers(w *walkState, obj map[string]any, path string) (map[string]Value, int) {
 	fields := map[string]Value{}
+	declared := 0
 	for _, m := range styleMembers {
 		if raw, ok := obj[m.name]; ok {
 			fields[m.name] = m.dec(w, raw, path+"."+m.name)
+			declared++
 		}
 	}
-	return fields
+	for _, k := range ordinalKeys(obj) {
+		if _, isDeclared := fields[k]; !isDeclared {
+			w.keep(fields, k, obj[k], path+"."+k)
+		}
+	}
+	return fields, declared
 }
 
 // decodeStyle — SemanticStyle. Every field is omitted-when-default on BOTH
@@ -4588,7 +4607,7 @@ func decodeStyleMembers(w *walkState, obj map[string]any, path string) map[strin
 // absent field restores the identity default, and a present explicit default
 // normalises to the omitted form.
 func decodeStyle(w *walkState, raw any, path string) Obj {
-	fields := decodeStyleMembers(w, expectObject(raw, path), path)
+	fields, _ := decodeStyleMembers(w, expectObject(raw, path), path)
 	for _, m := range styleMembers {
 		if isStr(fields[m.name], m.identity) {
 			delete(fields, m.name)
@@ -4601,11 +4620,12 @@ func decodeStyle(w *walkState, raw any, path string) Obj {
 // members and the same per-field decoders as SemanticStyle, but each member is
 // OPTIONAL and absence means "leave this field as it is": a present member sets
 // the field, a default token included, so nothing is normalised away and the
-// encoder emits every member the delta sets. A delta naming no member is not
-// an edit and is refused.
+// encoder emits every member the delta sets. A delta naming no declared member
+// is not an edit and is refused; an undeclared member it carries is kept on the
+// op, and applying the op moves none onto the node (§15.8, ruled 2026-11-29).
 func decodeStyleDelta(w *walkState, raw any, path string) Obj {
-	fields := decodeStyleMembers(w, expectObject(raw, path), path)
-	if len(fields) == 0 {
+	fields, declared := decodeStyleMembers(w, expectObject(raw, path), path)
+	if declared == 0 {
 		failExpecting(
 			CodeWrongType,
 			path,
