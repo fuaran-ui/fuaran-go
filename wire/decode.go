@@ -1047,7 +1047,7 @@ func decodeLocalFlushTrigger(w *walkState, raw any, path string) Value {
 	obj := expectObject(raw, path)
 	tag := dispatch(obj, path, flushTriggerCases, CodeUnknownDUCase)
 	// Every case is read from its rows (OnDebounce's milliseconds included);
-	// unknown members are dropped.
+	// an undeclared member is kept (§15.8).
 	return newCaseSpec(w, obj, path, &idl.UnionLocalFlushTrigger, tag).build(tag)
 }
 
@@ -1740,7 +1740,7 @@ func decodeAction(w *walkState, raw any, path string) Value {
 		// Phase 1124 — the payload-free case. This is the ONE `Action` arm that
 		// is strict about unrecognised members, and the asymmetry is
 		// deliberate: everywhere else in this format an unknown member is one
-		// the reading host has not learned yet, and dropping it is the
+		// the reading host has not learned yet, and keeping it (§15.8) is the
 		// forward-compatible answer. Here there is nothing to learn — page
 		// range, size, margins and copies are the host's page setup and the
 		// reader's dialogue — so a host accepting
@@ -3167,7 +3167,7 @@ func decodeCellKindErased(w *walkState, raw any, path string) Value {
 	// Every other case is its rows: closure slots read as the sentinel (a
 	// required one admits absence, absentLeniency; an optional one is carried
 	// exactly when written), labels as TextSource, ButtonGroup's buttons as
-	// ButtonGroupItem records. Unknown members are dropped.
+	// ButtonGroupItem records. An undeclared member is kept (§15.8).
 	return decodeCaseOrdinal(w, obj, path, &idl.UnionCellKindErased, tag)
 }
 

@@ -203,7 +203,9 @@ func newRecordSpec(w *walkState, obj map[string]any, path string, r *idl.Record)
 // tableCase decodes a union case a hand decoder has no arm for — one idl.json
 // added after the hand decoder was written — from its table row. Without it a
 // generated case set would admit the new discriminator into a switch whose last
-// arm reads some OTHER case's fields, or whose strict build drops them all.
+// arm reads some OTHER case's fields, or whose build, holding no rows for the
+// new case, keeps its fields as undeclared members (§15.8) instead of decoding
+// them by type.
 func tableCase(w *walkState, obj map[string]any, path string, u *idl.Union, tag string) Value {
 	return newCaseSpec(w, obj, path, u, tag).build(tag)
 }

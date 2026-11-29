@@ -9,7 +9,10 @@ breach, or an accepted input whose canonical form does not re-decode). Zero coun
 is the claim under test: decoding is total over hostile input.
 
 Regenerate it with the command below from the repository root, replacing `<seed>` (the
-committed record names the seed it was produced with, so the same stream can be replayed):
+committed record names the seed it was produced with, so the same stream can be replayed).
+`go test` runs the leg in the `wire` package's directory, so a relative `FUARAN_FUZZ_EVIDENCE`
+is read against the module root, not the working directory: the path below names this file
+wherever the command is typed.
 
 ```
 FUARAN_FUZZ_LONG=1 FUARAN_FUZZ_ITERATIONS=250000 FUARAN_FUZZ_SEED=<seed> FUARAN_FUZZ_EVIDENCE=docs/decoder-robustness.json go test ./wire -run 'TestDecoderFuzz$' -count=1 -timeout 2h

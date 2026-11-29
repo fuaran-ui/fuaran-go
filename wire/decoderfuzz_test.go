@@ -996,6 +996,28 @@ func fuzzSeedFromEnv(t *testing.T) uint64 {
 	return n
 }
 
+// fuzzEvidencePath resolves FUARAN_FUZZ_EVIDENCE. `go test` runs a test in its
+// package's directory, not where the command was typed, so a relative path read
+// against the working directory lands under wire/ and the committed record is
+// never rewritten. A relative path is therefore read against the module root:
+// the nearest directory at or above start holding go.mod. An absolute path is
+// taken as given.
+func fuzzEvidencePath(named, start string) (string, error) {
+	if filepath.IsAbs(named) {
+		return filepath.Clean(named), nil
+	}
+	for dir := start; ; {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return filepath.Join(dir, named), nil
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", fmt.Errorf("%q is relative and no go.mod sits at or above %q to read it against; give an absolute path", named, start)
+		}
+		dir = parent
+	}
+}
+
 func fuzzEnvInt(t *testing.T, name string, fallback int) int {
 	t.Helper()
 	raw := strings.TrimSpace(os.Getenv(name))
@@ -1009,13 +1031,52 @@ func fuzzEnvInt(t *testing.T, name string, fallback int) int {
 	return n
 }
 
+// TestFuzzEvidencePathReadsRelativeAgainstModuleRoot pins where the long run's
+// record lands: the documented relative path names the committed record from
+// this package's directory (where `go test` runs it), never a copy under wire/.
+func TestFuzzEvidencePathReadsRelativeAgainstModuleRoot(t *testing.T) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := fuzzEvidencePath("docs/decoder-robustness.json", wd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(filepath.Dir(wd), "docs", "decoder-robustness.json")
+	if got != want {
+		t.Fatalf("resolved to %q, want the committed record %q", got, want)
+	}
+	if _, err := os.Stat(got); err != nil {
+		t.Fatalf("the resolved path names no committed record: %v", err)
+	}
+
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module probe\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	deep := filepath.Join(root, "a", "b")
+	if err := os.MkdirAll(deep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := fuzzEvidencePath(filepath.Join("out", "r.json"), deep); err != nil || got != filepath.Join(root, "out", "r.json") {
+		t.Fatalf("nested start: got %q, %v; want %q", got, err, filepath.Join(root, "out", "r.json"))
+	}
+	abs := filepath.Join(root, "elsewhere", "r.json")
+	if got, err := fuzzEvidencePath(abs, deep); err != nil || got != abs {
+		t.Fatalf("absolute path: got %q, %v; want it unchanged", got, err)
+	}
+}
+
 // TestDecoderFuzz is the bounded gate run. The long form is
 //
 //	FUARAN_FUZZ_LONG=1 FUARAN_FUZZ_ITERATIONS=250000 \
 //	  FUARAN_FUZZ_EVIDENCE=<file> go test ./wire -run TestDecoderFuzz -timeout 2h
 //
 // which is what makes the published totality figures regenerable by a scheduled
-// job rather than by someone remembering to re-run them.
+// job rather than by someone remembering to re-run them. A relative <file> is
+// read against the module root (fuzzEvidencePath), so the committed record's
+// own path, docs/decoder-robustness.json, names it.
 func TestDecoderFuzz(t *testing.T) {
 	corpus := fuzzCorpusRoot()
 	seeds := loadFuzzSeeds(corpus)
@@ -1034,7 +1095,15 @@ func TestDecoderFuzz(t *testing.T) {
 	stats.CorpusPresent = corpus != ""
 	t.Logf("[decoder-fuzz] %s", fuzzSummarise(stats))
 
-	if path := strings.TrimSpace(os.Getenv("FUARAN_FUZZ_EVIDENCE")); path != "" {
+	if named := strings.TrimSpace(os.Getenv("FUARAN_FUZZ_EVIDENCE")); named != "" {
+		wd, err := os.Getwd()
+		if err != nil {
+			t.Fatalf("reading the working directory: %v", err)
+		}
+		path, err := fuzzEvidencePath(named, wd)
+		if err != nil {
+			t.Fatalf("FUARAN_FUZZ_EVIDENCE: %v", err)
+		}
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatalf("creating the evidence directory: %v", err)
 		}
