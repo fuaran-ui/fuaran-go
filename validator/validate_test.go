@@ -40,7 +40,7 @@ func TestEmptyIDIsFlagged(t *testing.T) {
 	}}}
 	findings := ValidateNode(node)
 	if len(findings) != 1 || findings[0].Code != "FUARAN-EMPTY-ID" || findings[0].Path != "$.id" {
-		t.Errorf("expected [EMPTY_NODE_ID at $.id], got %v", findings)
+		t.Errorf("expected [FUARAN-EMPTY-ID at $.id], got %v", findings)
 	}
 }
 
