@@ -3277,6 +3277,13 @@ var gridNearMisses = [][2]string{
 	{"onEdit", "editStateKey — the edit DESTINATION is a State key on the grid; onEdit is a per-cell host closure and carries no destination across the wire"},
 	{"behaviour", "sibling fields on the grid (sortStateKey / pageStateKey / pageSize / editStateKey / defaultSort) — grid behaviour is not a nested record"},
 	{"behavior", "sibling fields on the grid (sortStateKey / pageStateKey / pageSize / editStateKey / defaultSort) — grid behaviour is not a nested record"},
+	// Phase 1125 / 2902 — the export affordance's near misses (WIRE_FORMAT §3.1
+	// table). A silently ignored `export: true` is the fake-affordance shape
+	// arriving through the decoder; `exportable_csv` names a format the
+	// specification deliberately leaves to the renderer.
+	{"export", "exportable — the grid's export affordance is a boolean named exportable"},
+	{"exportable_csv", "exportable — the format is the renderer's, not the document's; the flag names the affordance only"},
+	{"downloadable", "exportable — the grid's export affordance is a boolean named exportable"},
 }
 
 func decodeColumnErased(w *walkState, raw any, path string) Value {
