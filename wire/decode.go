@@ -4228,6 +4228,11 @@ func (handArms) armDataGrid(w *walkState, obj map[string]any, path string) Obj {
 	checkNearMisses(obj, path, gridNearMisses)
 	// Phase 863 — the declared edit destination.
 	s.field("editStateKey", decodeString)
+	// Phase 2750 — the edit RECORD key: the State key a renderer writes each
+	// committed cell edit to as its GridEdit payload. This host renders a
+	// static floor and edits nothing, so it decodes and re-encodes the member
+	// and writes no record.
+	s.field("editOpKey", decodeString)
 	s.field("pageStateKey", decodeString)
 	s.field("staticRows", decodeStaticRows)
 	// Phase 1125 — the CSV export affordance, omitted at `false`.

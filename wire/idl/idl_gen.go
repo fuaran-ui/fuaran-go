@@ -3,7 +3,7 @@
 package idl
 
 // SourceSHA256 is the SHA-256 of the idl.json bytes this file was generated from.
-const SourceSHA256 = "845dd130d6ae7cbcbea4126d4db697ebba4864f4467ab18feaa303a2362fd7a3"
+const SourceSHA256 = "b71362a5005ced13aa365d0e390016fc243963b6d903f9d0faca7ca1945045f9"
 
 // SourceVersion is the idl.json format version.
 const SourceVersion = 1
@@ -85,6 +85,7 @@ var (
 		{Name: "pageStateKey", Optionality: Optional, Type: Type{Kind: TStr}},
 		{Name: "defaultSort", Optionality: Optional, Type: Type{Kind: TRecord, Name: "DefaultSort"}},
 		{Name: "editStateKey", Optionality: Optional, Type: Type{Kind: TStr}},
+		{Name: "editOpKey", Optionality: Optional, Type: Type{Kind: TStr}},
 		{Name: "reorderable", Optionality: OmitDefault, Default: "false", Type: Type{Kind: TBool}},
 		{Name: "transferInKey", Optionality: Optional, Type: Type{Kind: TStr}},
 		{Name: "transferOutKey", Optionality: Optional, Type: Type{Kind: TStr}},
