@@ -2139,6 +2139,10 @@ func (r *renderer) formField(field wire.Obj) string {
 		control = r.colorField(field, fieldID, kind)
 	case "Tokens":
 		control = r.tokensField(field, fieldID, kind)
+	// Phase 2755 — the curve input's floor: the drawing and the table of knots.
+	case "Curve":
+		control = r.curveField(fieldID, r.text(field.Fields["label"]),
+			[]attr{{"id", fieldID}, {"data-fuaran-field", fieldID}}, kind, fieldValueBinding(kind, fieldID))
 	default:
 		control = voidElement("input", []attr{
 			{"class", "fuaran-form-field-control"}, {"id", fieldID}, {"data-fuaran-field", fieldID},

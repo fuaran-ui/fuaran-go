@@ -692,7 +692,9 @@ var (
 	// a document migrating between the two changes its `$type` and nothing else.
 	//
 	// Phase 1121's `Tokens` and Phase 1130's `Rating` / `Color` join them.
-	formFieldCases    = newCaseSet(idl.UnionFormFieldKind.CaseTags()...)
+	formFieldCases = newCaseSet(idl.UnionFormFieldKind.CaseTags()...)
+	// Phase 2755 — a Curve field's method: Interpolate's own kind tags.
+	curveMethodCases  = newCaseSet(idl.EnumCurveMethod.Cases...)
 	flushTriggerCases = newCaseSet(idl.UnionLocalFlushTrigger.CaseTags()...)
 	actionCases       = newCaseSet(idl.UnionAction.CaseTags()...)
 	callTargetCases   = newCaseSet(idl.UnionCallResultTarget.CaseTags()...)
@@ -2650,6 +2652,31 @@ func placeholderMatches(kindTag string, v Value) bool {
 	return false
 }
 
+// isAutoBoundCurve is isAutoBoundValue for a Curve field, whose placeholder
+// (the straight line across its scales) depends on the field's own members.
+func isAutoBoundCurve(ab controlAutoBind, v Value, seeded Value) bool {
+	o, ok := v.(Obj)
+	if !ok {
+		return false
+	}
+	if ab.filterChip {
+		return o.Tag == "Filter" && len(o.Fields) == 1 && isStr(o.Fields["name"], ab.name)
+	}
+	if ab.formFieldID {
+		if o.Tag != "State" || len(o.Fields) != 2 || !isStr(o.Fields["key"], ab.name) {
+			return false
+		}
+		d, ok := o.Fields["defaultValue"]
+		if !ok {
+			return false
+		}
+		got, err1 := encodeValue(d)
+		want, err2 := encodeValue(seeded)
+		return err1 == nil && err2 == nil && got == want
+	}
+	return false
+}
+
 // isAutoBoundValue reports whether a decoded value slot is exactly the
 // context's auto-binding, in which case the canonical form omits it.
 func isAutoBoundValue(ab controlAutoBind, kindTag string, v Value) bool {
@@ -2809,6 +2836,26 @@ func decodeFormFieldKind(w *walkState, raw any, path string, ab controlAutoBind)
 				"a suggestion source alongside allowFreeText:false — a closed token field with nothing to pick from admits no token at all (WIRE_FORMAT.md §3.6.19)")
 		}
 		valueSlot(decodeBindingStringList)
+	// Phase 2755 — the curve input (WIRE_FORMAT.md §3.6.39). `x` and `y` are
+	// REQUIRED and each must be a scale (finite ends, min below max), refused
+	// rather than widened: a control with no extent has nothing to draw its
+	// knots between. A Static value is held to the compute layer's own knot
+	// rule (knots.go). A knot OUTSIDE the declared scales is a property of the
+	// value, left to the validator and the submission floor. The auto-binding's
+	// placeholder is the straight line across the decoded scales.
+	case "Curve":
+		handler("onChange")
+		s.field("method", enumDecoder(curveMethodCases, "method", nil))
+		s.field("x", decodeCurveScale)
+		s.field("y", decodeCurveScale)
+		if raw, ok := s.has("value"); ok {
+			v := decodeBindingKnots(w, raw, path+".value")
+			xs, _ := s.fields["x"].(Obj)
+			ys, _ := s.fields["y"].(Obj)
+			if !isAutoBoundCurve(ab, v, SeededCurve(xs, ys)) {
+				s.set("value", v)
+			}
+		}
 	// Phase 1130 — `max` is the case's only REQUIRED member: it is the scale,
 	// and a rating with no declared ceiling is not a scale. A `max` below 1 is
 	// REFUSED, not clamped — a scale with no positions has nothing to draw,

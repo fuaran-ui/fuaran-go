@@ -3,7 +3,7 @@
 package idl
 
 // SourceSHA256 is the SHA-256 of the idl.json bytes this file was generated from.
-const SourceSHA256 = "b71362a5005ced13aa365d0e390016fc243963b6d903f9d0faca7ca1945045f9"
+const SourceSHA256 = "85f110c35a5f4085ce7fcf602e704e6179c21a4e7302e43332229e0a379d1548"
 
 // SourceVersion is the idl.json format version.
 const SourceVersion = 1
@@ -349,6 +349,7 @@ var (
 	EnumChartLegendPosition = Enum{Name: "ChartLegendPosition", Cases: []string{"Top", "Right", "Bottom", "None"}}
 	EnumChartXScale         = Enum{Name: "ChartXScale", Cases: []string{"Category", "Temporal"}}
 	EnumCompareOp           = Enum{Name: "CompareOp", Cases: []string{"eq", "neq", "lt", "lte", "gt", "gte"}, HostCases: []string{"Eq", "Neq", "Lt", "Lte", "Gt", "Gte"}}
+	EnumCurveMethod         = Enum{Name: "CurveMethod", Cases: []string{"linear", "step", "monotoneCubic"}, HostCases: []string{"Linear", "Step", "MonotoneCubic"}}
 	EnumDateStyle           = Enum{Name: "DateStyle", Cases: []string{"Short", "Medium", "Long", "Full"}}
 	EnumDateTimeVariant     = Enum{Name: "DateTimeVariant", Cases: []string{"Date", "Time", "DateTime"}}
 	EnumDeterminismSource   = Enum{Name: "DeterminismSource", Cases: []string{"Deterministic", "Clock", "Random", "Network"}}
@@ -770,6 +771,13 @@ var (
 			{Name: "onChange", Optionality: Optional, Type: Type{Kind: TFn, Wire: "<closure>"}},
 			{Name: "suggestions", Optionality: Optional, Type: Type{Kind: TUnion, Name: "Binding", Args: []Type{{Kind: TList, Elem: &Type{Kind: TRecord, Name: "SelectOption"}}}}},
 			{Name: "value", Optionality: Optional, Type: Type{Kind: THosted, Elem: &Type{Kind: TUnion, Name: "Binding", Args: []Type{{Kind: TList, Elem: &Type{Kind: TStr}}}}}},
+		}},
+		{Tag: "Curve", Fields: []Field{
+			{Name: "method", Optionality: OmitDefault, Default: "\"linear\"", Type: Type{Kind: TEnum, Name: "CurveMethod"}},
+			{Name: "onChange", Optionality: Optional, Type: Type{Kind: TFn, Wire: "<closure>"}},
+			{Name: "value", Optionality: Optional, Type: Type{Kind: THosted, Elem: &Type{Kind: TUnion, Name: "Binding", Args: []Type{{Kind: TList, Elem: &Type{Kind: TList, Elem: &Type{Kind: TFloat}}}}}}},
+			{Name: "x", Optionality: Required, Type: Type{Kind: TRecord, Name: "RangePair"}},
+			{Name: "y", Optionality: Required, Type: Type{Kind: TRecord, Name: "RangePair"}},
 		}},
 	}}
 	UnionFormat = Union{Name: "Format", Cases: []Case{
@@ -1239,7 +1247,7 @@ var NodeFields = []Field{
 var Kinds = []*Kind{&KindBadge, &KindBox, &KindButton, &KindCallout, &KindChart, &KindCodeBlock, &KindCustom, &KindDataGrid, &KindDisclosure, &KindDrawing, &KindEmbed, &KindErrorBoundary, &KindFact, &KindFileUpload, &KindFilters, &KindForm, &KindFragmentDecl, &KindFragmentRef, &KindHeading, &KindIcon, &KindImage, &KindLabelValueRow, &KindLink, &KindList, &KindMap, &KindMarkdown, &KindMath, &KindMedia, &KindMetric, &KindModal, &KindMount, &KindProgress, &KindScrollArea, &KindSelect, &KindSkeleton, &KindSparkline, &KindSplitPanel, &KindStepper, &KindSummaryList, &KindSwitch, &KindTabs, &KindText, &KindToast, &KindTree}
 
 // Enums is every enum row, in idl.json order.
-var Enums = []*Enum{&EnumBadgeVariant, &EnumBoxRole, &EnumButtonVariant, &EnumCaptureSource, &EnumChannelDirection, &EnumChartDataLabels, &EnumChartKind, &EnumChartLegendPosition, &EnumChartXScale, &EnumCompareOp, &EnumDateStyle, &EnumDateTimeVariant, &EnumDeterminismSource, &EnumDurationStyle, &EnumDurationUnit, &EnumEmbedPermission, &EnumEmphasis, &EnumFileReadEncoding, &EnumFontVoice, &EnumHashStrictness, &EnumHeadingVariant, &EnumHostEffect, &EnumIconSize, &EnumImageAspect, &EnumImageFit, &EnumImageLoading, &EnumImageVariant, &EnumLinkProtection, &EnumLiveRegionKind, &EnumMathDisplay, &EnumModalityKind, &EnumMotion, &EnumNavigateTarget, &EnumOrientation, &EnumRelativeTimeUnit, &EnumScrollOrientation, &EnumSortDirection, &EnumStyleRole, &EnumStyleWeight, &EnumTextAnchor, &EnumTextDirection, &EnumTextFormat, &EnumTimeGrain, &EnumTimeStyle, &EnumToneVariant, &EnumTrackKind, &EnumTrendPolarity}
+var Enums = []*Enum{&EnumBadgeVariant, &EnumBoxRole, &EnumButtonVariant, &EnumCaptureSource, &EnumChannelDirection, &EnumChartDataLabels, &EnumChartKind, &EnumChartLegendPosition, &EnumChartXScale, &EnumCompareOp, &EnumCurveMethod, &EnumDateStyle, &EnumDateTimeVariant, &EnumDeterminismSource, &EnumDurationStyle, &EnumDurationUnit, &EnumEmbedPermission, &EnumEmphasis, &EnumFileReadEncoding, &EnumFontVoice, &EnumHashStrictness, &EnumHeadingVariant, &EnumHostEffect, &EnumIconSize, &EnumImageAspect, &EnumImageFit, &EnumImageLoading, &EnumImageVariant, &EnumLinkProtection, &EnumLiveRegionKind, &EnumMathDisplay, &EnumModalityKind, &EnumMotion, &EnumNavigateTarget, &EnumOrientation, &EnumRelativeTimeUnit, &EnumScrollOrientation, &EnumSortDirection, &EnumStyleRole, &EnumStyleWeight, &EnumTextAnchor, &EnumTextDirection, &EnumTextFormat, &EnumTimeGrain, &EnumTimeStyle, &EnumToneVariant, &EnumTrackKind, &EnumTrendPolarity}
 
 // Unions is every union row, in idl.json order.
 var Unions = []*Union{&UnionAction, &UnionBinding, &UnionBoxLayout, &UnionCallResultTarget, &UnionCellFormat, &UnionCellKindErased, &UnionChartAnnotation, &UnionChartAnnotationRange, &UnionChartAnnotationX, &UnionChartScale, &UnionColumnWidth, &UnionCurveCommand, &UnionFormFieldKind, &UnionFormat, &UnionFragmentArg, &UnionHoleDecl, &UnionHoleValueSpace, &UnionLocalFlushTrigger, &UnionLocaleSource, &UnionMediaKind, &UnionScalar, &UnionShape, &UnionTextSource}
