@@ -1595,9 +1595,13 @@ func decodeRangePair(w *walkState, raw any, path string) Value {
 // and the two-element array are lenient forms of the same value; every other
 // binding case decodes normally (its State.defaultValue pair normalises to
 // the bare-pair shape via fromJSON pass-through).
+//
+// An untagged object is the bare pair only when it carries both ends; one
+// carrying fewer is no pair, so it is read as a binding and refused for its
+// missing discriminator (MISSING_FIELD at .$type), as every host refuses it.
 func decodeRangeValue(w *walkState, raw any, path string) Value {
 	if m, ok := raw.(map[string]any); ok {
-		if _, tagged := m["$type"]; !tagged {
+		if _, tagged := m["$type"]; !tagged && requiredRowsPresent(idl.RecordRangePair.Fields, m) {
 			return decodeRangePair(w, raw, path)
 		}
 		obj := expectObject(raw, path)
@@ -1674,10 +1678,11 @@ func decodeDateRangePair(w *walkState, raw any, path string) Value {
 // envelope); the Static envelope and the two-element array are lenient forms of
 // the same value; every other binding case decodes normally (its
 // State/Filter/Selection defaultValue pair passes through structurally, exactly
-// as Range does — the spec checks only a literal pair).
+// as Range does — the spec checks only a literal pair). An untagged object
+// missing an end is no pair, and is refused as decodeRangeValue refuses it.
 func decodeDateRangeValue(w *walkState, raw any, path string) Value {
 	if m, ok := raw.(map[string]any); ok {
-		if _, tagged := m["$type"]; !tagged {
+		if _, tagged := m["$type"]; !tagged && requiredRowsPresent(idl.RecordDateTimeRangePair.Fields, m) {
 			return decodeDateRangePair(w, raw, path)
 		}
 		obj := expectObject(raw, path)

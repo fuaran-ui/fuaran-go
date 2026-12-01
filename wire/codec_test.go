@@ -175,6 +175,18 @@ func TestBatchOpRoundTrip(t *testing.T) {
 	}
 }
 
+// dateRangeForm and rangeForm wrap a pair-slot value in an otherwise canonical
+// one-field Form, so a reject case varies the value alone.
+func dateRangeForm(value string) string {
+	return `{"id":"f1","kind":{"$type":"Form","fields":[{"id":"stay","kind":{"$type":"DateTimeRange","value":` + value +
+		`,"variant":"Date"},"label":"Stay","required":false}],"onSubmit":{"$type":"Dispatch"},"submitLabel":"Book"}}`
+}
+
+func rangeForm(value string) string {
+	return `{"id":"f1","kind":{"$type":"Form","fields":[{"id":"budget","kind":{"$type":"Range","max":500,"min":0,"value":` + value +
+		`},"label":"Budget","required":false}],"onSubmit":{"$type":"Dispatch"},"submitLabel":"Send"}}`
+}
+
 func TestNodeRejects(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -192,6 +204,17 @@ func TestNodeRejects(t *testing.T) {
 		{"rows wrong type", `{"id":"x","kind":{"$type":"Skeleton","rows":"3"}}`, CodeWrongType, "$.kind.rows"},
 		{"unknown tone", `{"id":"x","kind":{"$type":"Skeleton","rows":1},"style":{"emphasis":"Normal","tone":"Magenta","weight":"Standard"}}`, CodeUnknownDUCase, "$.style.tone"},
 		{"null custom prop", `{"id":"x","kind":{"$type":"Custom","componentId":"c","moduleId":"m","props":{"k":null}}}`, CodeWrongType, "$.kind.props.k"},
+		// Phase 2928 — an untyped object is the bare pair only with both ends;
+		// anything less is read as a binding and refused for its discriminator.
+		{"date range value empty", dateRangeForm(`{}`), CodeMissingField, "$.kind.fields[0].kind.value.$type"},
+		{"date range value from only", dateRangeForm(`{"from":"2026-03-01"}`), CodeMissingField, "$.kind.fields[0].kind.value.$type"},
+		{"date range value to only", dateRangeForm(`{"to":"2026-03-08"}`), CodeMissingField, "$.kind.fields[0].kind.value.$type"},
+		{"range value empty", rangeForm(`{}`), CodeMissingField, "$.kind.fields[0].kind.value.$type"},
+		{"range value min only", rangeForm(`{"min":10}`), CodeMissingField, "$.kind.fields[0].kind.value.$type"},
+		{"range value max only", rangeForm(`{"max":90}`), CodeMissingField, "$.kind.fields[0].kind.value.$type"},
+		// A Static-enveloped pair missing an end stays a malformed pair.
+		{"static date range one end", dateRangeForm(`{"$type":"Static","value":{"from":"2026-03-01"}}`), CodeWrongType, "$.kind.fields[0].kind.value.value"},
+		{"static range one end", rangeForm(`{"$type":"Static","value":{"min":10}}`), CodeWrongType, "$.kind.fields[0].kind.value.value"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
