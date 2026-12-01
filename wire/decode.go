@@ -1074,22 +1074,44 @@ func decodeInvokeArgs(w *walkState, raw any, path string) Value {
 // closure sentinels (Query.accessor / Selection.accessor), renames the
 // field-name aliases, and decodes each case to its canonical shape.
 func decodeBindingWith(w *walkState, raw any, path string, parse staticParser) Value {
-	return decodeBindingTyped(w, raw, path, parse, false)
+	return decodeBindingTyped(w, raw, path, parse, defaultCarried)
 }
 
-// decodeBindingTyped is decodeBindingWith plus typedDefault, which extends the
-// slot's Static parser to the OTHER value-carrying binding arms —
+// defaultReading is how a slot reads the defaultValue of the value-carrying
+// binding arms (State, Selection, Filter).
+type defaultReading int
+
+const (
+	// defaultCarried carries the default as the document wrote it.
+	defaultCarried defaultReading = iota
+	// defaultTyped reads it through the slot's Static parser, which refuses
+	// what it cannot read: the rows slot (fuaran#665).
+	defaultTyped
+	// defaultReadOrCarried reads it through the slot's Static parser where that
+	// parser can, and carries it where it cannot (WIRE_FORMAT §5, Phase 2925).
+	defaultReadOrCarried
+)
+
+// decodeBindingTyped is decodeBindingWith plus a defaultReading, which extends
+// the slot's Static parser to the OTHER value-carrying binding arms —
 // State/Selection/Filter's defaultValue, which the reference hosts route through
-// the same typed parser. Opt-in per slot rather than global: only the rows slot
-// (fuaran#665) has a fixture pinning it, and flipping the pre-429 typed slots
-// onto it is a behaviour change of its own.
-func decodeBindingTyped(w *walkState, raw any, path string, parse staticParser, typedDefault bool) Value {
+// the same typed parser. Opt-in per slot rather than global: flipping the
+// pre-429 typed slots onto it is a behaviour change of its own, each pinned by
+// its own vectors (the rows slot by fuaran#665, the options slots by Phase 2925).
+func decodeBindingTyped(w *walkState, raw any, path string, parse staticParser, reading defaultReading) Value {
 	// An untyped default is carried as the document wrote it (WIRE_FORMAT §5,
 	// ruled 2026-11-30), with §15.8 rule 3 applied inside it: nil when it is,
 	// or still holds, a null, and so is no default.
 	decodeDefault := func(raw any, p string) Value {
-		if typedDefault {
+		switch reading {
+		case defaultTyped:
 			return parse(w, raw, p)
+		case defaultReadOrCarried:
+			if raw != nil {
+				if v, ok := tryParse(w, parse, raw, p); ok {
+					return v
+				}
+			}
 		}
 		pruned := pruneNull(raw)
 		if holdsNull(pruned) {
@@ -1117,7 +1139,13 @@ func decodeBindingTyped(w *walkState, raw any, path string, parse staticParser, 
 		// slot: Bound carries exactly one payload field, so the unwrap is
 		// one-to-one — decode the inner binding in place. Decode-only: Bound is
 		// a section-16 lenient spelling, not a Binding case, so it has no row.
-		return decodeBindingWith(w, require(obj, "binding", path), path+".binding", parse)
+		// A slot that reads a readable default reads the wrapped binding's the
+		// same way (Phase 2925).
+		inner := require(obj, "binding", path)
+		if reading == defaultReadOrCarried {
+			return decodeBindingTyped(w, inner, path+".binding", parse, reading)
+		}
+		return decodeBindingWith(w, inner, path+".binding", parse)
 	}
 	// Every case reads its fields' required-ness from its table row (Phase 2330).
 	s := newCaseSpec(w, obj, path, &idl.UnionBinding, tag)
@@ -1511,8 +1539,11 @@ func decodeBindingStringOpt(w *walkState, raw any, path string) Value {
 	return decodeBindingWith(w, raw, path, stringOptStatic)
 }
 
+// decodeBindingSelectOptions — the options / suggestions / source slots. A
+// readable default takes the typed encoding, as Static.value does (a bare-string
+// row is the option object); an unreadable one is carried as written (§5).
 func decodeBindingSelectOptions(w *walkState, raw any, path string) Value {
-	return decodeBindingWith(w, raw, path, selectOptionsStatic)
+	return decodeBindingTyped(w, raw, path, selectOptionsStatic, defaultReadOrCarried)
 }
 
 func decodeBindingStringList(w *walkState, raw any, path string) Value {
@@ -1527,12 +1558,12 @@ func decodeBindingMarkerSeq(w *walkState, raw any, path string) Value {
 	return decodeBindingWith(w, raw, path, markerSeqStatic)
 }
 
-// decodeBindingRows — the grid/chart rows slot. typedDefault is set because the
+// decodeBindingRows — the grid/chart rows slot. Its default is read typed because the
 // editable-grid authoring shape is a State-sourced rows array (the write-back
 // floor), so defaultValue carries rows exactly as value does and must take the
 // same normalisation.
 func decodeBindingRows(w *walkState, raw any, path string) Value {
-	return decodeBindingTyped(w, raw, path, rowSeqStatic, true)
+	return decodeBindingTyped(w, raw, path, rowSeqStatic, defaultTyped)
 }
 
 // decodeRangePair reads a {min, max} pair (object or lenient two-element
@@ -1998,6 +2029,33 @@ func (w *walkState) keep(fields map[string]Value, key string, raw any, path stri
 		}
 		*w.kept = append(*w.kept, KeptMember{NodeID: top.id, NodePath: top.path, Path: "$" + strings.TrimPrefix(path, top.path)})
 	}
+}
+
+// tryParse reads raw through a slot's Static parser, reporting false, with the
+// walk as it was before the attempt, where the parser refuses it. A limit the
+// attempt breaches is still a refusal of the document.
+func tryParse(w *walkState, parse staticParser, raw any, path string) (out Value, ok bool) {
+	saved := *w
+	keptLen := 0
+	if w.kept != nil {
+		keptLen = len(*w.kept)
+	}
+	defer func() {
+		r := recover()
+		if r == nil {
+			return
+		}
+		f, isDecode := r.(decodeFailure)
+		if !isDecode || f.err.Code == CodeLimitExceeded {
+			panic(r)
+		}
+		*w = saved
+		if w.kept != nil {
+			*w.kept = (*w.kept)[:keptLen]
+		}
+		out, ok = nil, false
+	}()
+	return parse(w, raw, path), true
 }
 
 // pruneNull is raw with every member, at any depth, that is or holds a null

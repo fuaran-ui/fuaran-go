@@ -389,3 +389,62 @@ func TestACarriedDefaultHoldsNoNull(t *testing.T) {
 		}
 	}
 }
+
+// A readable options default takes the typed encoding, as Static.value does
+// (WIRE_FORMAT §5 and §3.6, Phase 2925): a bare-string row is the option object
+// and a Literal label the bare string, under State, Filter and Selection and
+// through a Bound wrapper. One the row parser cannot read is still carried as
+// written (Phase 2911), with no member holding a null.
+func TestAReadableRowsDefaultTakesTheTypedEncoding(t *testing.T) {
+	choice := func(binding string) string {
+		return `{"id":"t","kind":{"$type":"Form","fields":[{"id":"c","kind":{"$type":"Choice","options":` + binding + `},"label":"C"}],"onSubmit":{"$type":"Chain","ops":[]},"submitLabel":"Go"}}`
+	}
+	state := func(dv string) string { return choice(`{"$type":"State","defaultValue":` + dv + `,"key":"opts"}`) }
+	for _, c := range []struct{ in, want string }{
+		{state(`[{"label":"A","value":"a"},"x"]`), state(`[{"label":"A","value":"a"},{"label":"x","value":"x"}]`)},
+		{state(`[{"label":{"$type":"Literal","text":"A"},"value":"a"}]`), state(`[{"label":"A","value":"a"}]`)},
+		{choice(`{"$type":"Filter","defaultValue":["x"],"name":"opts"}`), choice(`{"$type":"Filter","defaultValue":[{"label":"x","value":"x"}],"name":"opts"}`)},
+		{choice(`{"$type":"Selection","defaultValue":["x"],"field":"f","nodeId":"g"}`), choice(`{"$type":"Selection","defaultValue":[{"label":"x","value":"x"}],"field":"f","nodeId":"g"}`)},
+		{choice(`{"$type":"Bound","binding":{"$type":"State","defaultValue":["x"],"key":"opts"}}`), state(`[{"label":"x","value":"x"}]`)},
+		// Unreadable: carried as written, a null-holding member pruned.
+		{state(`5`), state(`5`)},
+		{state(`"x"`), state(`"x"`)},
+		{state(`[{"label":1,"value":"a","zz":{"q":null}},"x"]`), state(`[{"label":1,"value":"a"},"x"]`)},
+		// Still holding a null element once parsed or carried: no default.
+		{state(`[{"label":"A","value":"a"},"x",null]`), choice(`{"$type":"State","key":"opts"}`)},
+		{choice(`{"$type":"Filter","defaultValue":null,"name":"opts"}`), choice(`{"$type":"Filter","name":"opts"}`)},
+	} {
+		n, err := DecodeNode(c.in)
+		if err != nil {
+			t.Fatalf("decode %s: %v", c.in, err)
+		}
+		got, err := EncodeNode(n)
+		if err != nil {
+			t.Fatalf("encode %s: %v", c.in, err)
+		}
+		if got != c.want {
+			t.Errorf("%s\n  got  %s\n  want %s", c.in, got, c.want)
+		}
+	}
+	// A read default's row keeps its own undeclared member, at the row's path; an
+	// unreadable default is a declared member, so a failed read keeps nothing.
+	for _, c := range []struct {
+		in   string
+		want []KeptMember
+	}{
+		{state(`[{"label":"A","value":"a","zz":1},"x"]`), []KeptMember{{NodeID: "t", NodePath: "$", Path: "$.kind.fields[0].kind.options.defaultValue[0].zz"}}},
+		{state(`[{"label":"A","value":"a","zz":1},5]`), nil},
+	} {
+		n, err := DecodeNode(c.in)
+		if err != nil {
+			t.Fatalf("decode %s: %v", c.in, err)
+		}
+		kept, err := KeptMembers(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(kept) != len(c.want) || (len(kept) == 1 && kept[0] != c.want[0]) {
+			t.Errorf("%s: kept = %v, want %v", c.in, kept, c.want)
+		}
+	}
+}
