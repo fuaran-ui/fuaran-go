@@ -353,3 +353,39 @@ func TestEveryPositionOfTheNodeFixturesKeepsAnUndeclaredMember(t *testing.T) {
 		t.Errorf("an undeclared member is dropped outside the 15.8 exceptions: %s", d)
 	}
 }
+
+// A default carried as the document wrote it holds no null on re-encode
+// (WIRE_FORMAT §5 and §15.8 rule 3, ruled 2026-11-30, Phase 2911): a member that
+// is or holds a null is not written, in an unreadable default and in a row of a
+// readable one, and a default still holding a null element is not written at all.
+func TestACarriedDefaultHoldsNoNull(t *testing.T) {
+	form := func(field string) string {
+		return `{"id":"t","kind":{"$type":"Form","fields":[` + field + `],"onSubmit":{"$type":"Chain","ops":[]},"submitLabel":"Go"}}`
+	}
+	text := func(value string) string {
+		return form(`{"id":"f","kind":{"$type":"Text","value":` + value + `},"label":"F"}`)
+	}
+	choice := func(rows string) string {
+		return form(`{"id":"c","kind":{"$type":"Choice","options":{"$type":"State","defaultValue":` + rows + `,"key":"opts"}},"label":"C"}`)
+	}
+	for _, c := range []struct{ in, want string }{
+		{text(`{"$type":"State","defaultValue":{"a":null,"b":1,"c":{"q":[null]}},"key":"other"}`),
+			text(`{"$type":"State","defaultValue":{"b":1},"key":"other"}`)},
+		{text(`{"$type":"State","defaultValue":[1,null],"key":"other"}`),
+			text(`{"$type":"State","key":"other"}`)},
+		{choice(`[{"label":"A","value":"a","zzProbe":{"a":null}}]`), choice(`[{"label":"A","value":"a"}]`)},
+		{choice(`[{"label":"A","value":"a","zzProbe":[null]}]`), choice(`[{"label":"A","value":"a"}]`)},
+	} {
+		n, err := DecodeNode(c.in)
+		if err != nil {
+			t.Fatalf("decode %s: %v", c.in, err)
+		}
+		got, err := EncodeNode(n)
+		if err != nil {
+			t.Fatalf("encode %s: %v", c.in, err)
+		}
+		if got != c.want {
+			t.Errorf("%s\n  got  %s\n  want %s", c.in, got, c.want)
+		}
+	}
+}

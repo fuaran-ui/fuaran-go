@@ -1084,11 +1084,23 @@ func decodeBindingWith(w *walkState, raw any, path string, parse staticParser) V
 // (fuaran#665) has a fixture pinning it, and flipping the pre-429 typed slots
 // onto it is a behaviour change of its own.
 func decodeBindingTyped(w *walkState, raw any, path string, parse staticParser, typedDefault bool) Value {
+	// An untyped default is carried as the document wrote it (WIRE_FORMAT §5,
+	// ruled 2026-11-30), with §15.8 rule 3 applied inside it: nil when it is,
+	// or still holds, a null, and so is no default.
 	decodeDefault := func(raw any, p string) Value {
 		if typedDefault {
 			return parse(w, raw, p)
 		}
-		return fromJSON(raw)
+		pruned := pruneNull(raw)
+		if holdsNull(pruned) {
+			return nil
+		}
+		return fromJSON(pruned)
+	}
+	setDefault := func(s *spec, raw any, p string) {
+		if v := decodeDefault(raw, p); v != nil {
+			s.set("defaultValue", v)
+		}
 	}
 	switch raw.(type) {
 	case string, json.Number, bool, []any:
@@ -1140,12 +1152,12 @@ func decodeBindingTyped(w *walkState, raw any, path string, parse staticParser, 
 	case "Filter":
 		s.field("name", decodeString)
 		if raw, ok := s.has("defaultValue"); ok {
-			s.set("defaultValue", decodeDefault(raw, path+".defaultValue"))
+			setDefault(s, raw, path+".defaultValue")
 		}
 	case "Selection":
 		s.field("nodeId", decodeString)
 		if raw, ok := s.has("defaultValue"); ok {
-			s.set("defaultValue", decodeDefault(raw, path+".defaultValue"))
+			setDefault(s, raw, path+".defaultValue")
 		}
 		s.field("field", decodeString)
 	case "State":
@@ -1153,7 +1165,7 @@ func decodeBindingTyped(w *walkState, raw any, path string, parse staticParser, 
 		// Field aliases: initialValue / default — the React useState prior.
 		// Phase 677 — an explicit null default is absence, same as omitting it.
 		if raw, ok := s.has("defaultValue", "initialValue", "default"); ok && raw != nil {
-			s.set("defaultValue", decodeDefault(raw, path+".defaultValue"))
+			setDefault(s, raw, path+".defaultValue")
 		}
 	case "Now":
 		// Phase 765 — the host-furnished current INSTANT is never on the wire:
@@ -1986,6 +1998,28 @@ func (w *walkState) keep(fields map[string]Value, key string, raw any, path stri
 		}
 		*w.kept = append(*w.kept, KeptMember{NodeID: top.id, NodePath: top.path, Path: "$" + strings.TrimPrefix(path, top.path)})
 	}
+}
+
+// pruneNull is raw with every member, at any depth, that is or holds a null
+// removed (§15.8 rule 3 inside a carried value, Phase 2911).
+func pruneNull(raw any) any {
+	switch t := raw.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for k, v := range t {
+			if !holdsNull(v) {
+				out[k] = v
+			}
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, v := range t {
+			out[i] = pruneNull(v)
+		}
+		return out
+	}
+	return raw
 }
 
 // holdsNull reports whether a parsed JSON value is null or holds a null at any
