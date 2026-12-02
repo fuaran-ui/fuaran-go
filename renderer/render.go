@@ -2976,11 +2976,14 @@ func (r *renderer) fragmentRef(fields map[string]wire.Value) string {
 	}, "[fuaran:fragment unresolved '"+string(name)+"']")
 }
 
+// custom is the identity-only placeholder (WIRE_FORMAT.md 25.7): the class
+// fragment is sanitised as the kind class's is, the data attributes and the
+// text keep the raw ids. Pinned by the corpus's custom-placeholder family.
 func (r *renderer) custom(fields map[string]wire.Value) string {
 	moduleID := strValue(fields["moduleId"])
 	componentID := strValue(fields["componentId"])
 	return textElement("div", []attr{
-		{"class", "fuaran-kind-custom-placeholder fuaran-custom-" + moduleID + "-" + componentID},
+		{"class", "fuaran-kind-custom-placeholder fuaran-custom-" + sanitiseClassFragment(moduleID) + "-" + sanitiseClassFragment(componentID)},
 		{"data-fuaran-custom-module", moduleID},
 		{"data-fuaran-custom-component", componentID},
 	}, "[fuaran:custom "+moduleID+"."+componentID+"]")

@@ -75,6 +75,7 @@ var hostCorpusFamilies = map[string]any{
 	"apply/skeletonApply":       familyPending("the apply engine's suite does not yet run the skeleton-apply vectors"),
 	"binding-propagation":       familyPending("this host has no binding walk deriving which bindings a write makes stale for the vectors to run against yet"),
 	"chain":                     "covered", // conformance/chain_test.go
+	"custom-placeholder":        "covered", // TestCustomPlaceholderCorpus
 	"dag":                       "covered",
 	"formatting":                familyPending("the host formatter is not yet certified against the golden; carried by fuaran#2328"),
 	"merge-conformance":         "covered",
