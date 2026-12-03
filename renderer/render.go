@@ -29,6 +29,7 @@ import (
 
 	"github.com/fuaran-ui/fuaran-go/ops"
 	"github.com/fuaran-ui/fuaran-go/wire"
+	"github.com/fuaran-ui/fuaran-go/wire/idl"
 )
 
 // emDash is the unresolved-binding placeholder (matches the reference SSR).
@@ -1165,7 +1166,7 @@ func (r *renderer) callout(fields map[string]wire.Value) string {
 }
 
 func (r *renderer) progress(node wire.Node, fields map[string]wire.Value) string {
-	resolved := r.resolve(fields["fraction"])
+	resolved := r.resolveAt(fields["fraction"], idl.TFloat)
 	if resolved == nil {
 		if loading, ok := r.stateLoading(node); ok {
 			return r.renderNode(loading)

@@ -6,6 +6,7 @@ import (
 
 	"github.com/fuaran-ui/fuaran-go/dataframe"
 	"github.com/fuaran-ui/fuaran-go/wire"
+	"github.com/fuaran-ui/fuaran-go/wire/idl"
 )
 
 // Render-time compute resolution (Phase 651) — deliberate posture widening: the
@@ -496,7 +497,7 @@ func resolveScalarText(binding wire.Value, sources BindingSources) (string, bool
 		}
 		return "", false, err
 	}
-	v, err := resolveBinding(binding, sources)
+	v, err := resolveBindingAt(binding, sources, idl.TStr)
 	if v != nil {
 		return displayString(v), true, err
 	}
@@ -533,7 +534,7 @@ func resolveScalarBool(binding wire.Value, sources BindingSources) (bool, bool, 
 		b, isBool := cell.(wire.Bool)
 		return bool(b), isBool, err
 	}
-	resolved, err := resolveBinding(binding, sources)
+	resolved, err := resolveBindingAt(binding, sources, idl.TBool)
 	b, ok := resolved.(wire.Bool)
 	return bool(b), ok, err
 }
@@ -656,5 +657,5 @@ func resolveScalarNumber(binding wire.Value, sources BindingSources) (wire.Value
 		}
 		return nil, err
 	}
-	return resolveBinding(binding, sources)
+	return resolveBindingAt(binding, sources, idl.TFloat)
 }

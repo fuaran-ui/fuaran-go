@@ -1,10 +1,12 @@
 package renderer
 
 import (
+	"math"
 	"sort"
 	"strings"
 
 	"github.com/fuaran-ui/fuaran-go/wire"
+	"github.com/fuaran-ui/fuaran-go/wire/idl"
 )
 
 // The `Binding.State` SEEDING pass — `WIRE_FORMAT.md` §24.4.
@@ -44,10 +46,18 @@ import (
 //  5. A HOST-RESERVED KEY IS NEVER SEEDED — a seed is a tree-originated write,
 //     and §12's reserved `host.` namespace refuses those on every path.
 //
-// THE WALK IS STRUCTURAL, over the decoded value graph, rather than a typed
-// per-slot walk. A structural descent finds a `State` binding in any slot,
-// including one a later `Spec` case adds, so it carries no forward-coupling
-// duty a new binding-bearing field could silently break.
+// THE WALK IS TYPED BY THE GENERATED FIELD ROWS, and structural wherever they
+// cannot type it (Phase 2945). Rule 1 counts a default only where the slot can
+// READ it: a `State` default the slot's parser cannot read — a number or an
+// object where a string is typed, a string where a boolean is — declares
+// nothing (WIRE_FORMAT §5, *An unreadable `defaultValue` is a VALUE*, rule 2;
+// §24.9). So the walk carries each value's declared type down from the
+// `wire/idl` rows (kinds, records, union cases, the node envelope), and at a
+// `Binding<str|bool|int|float>` reads the default as that scalar. Where no row
+// types a value (a `json` position, a hosted `json` payload, a member no row
+// declares) the descent is structural, as it always was, so a `State` in any
+// slot is still found — including one a later `Spec` case adds — and the walk
+// carries no hand-kept list of slots for a new binding-bearing field to miss.
 
 // HostReservedStatePrefix names the HOST-OWNED state namespace (§12): a
 // tree-originated write naming one of these keys is refused, so a
@@ -89,57 +99,227 @@ func WithStateSeeds(node wire.Node, sources BindingSources) BindingSources {
 	return out
 }
 
-// seedWalkValue descends one decoded value, recording the first declaration of
-// each key.
+// seedWalkValue descends one decoded value at an UNTYPED position, recording
+// the first declaration of each key.
 //
 // Object members are visited in SORTED KEY ORDER, which is the canonical
 // document's own member order (the encoder emits the same ordinal sort), so
 // "first in tree order" is a property of the BYTES rather than of this host's
 // map iteration — Go randomises the latter, and a rule that decided which of
 // two conflicting declarations wins by hash seed would be deterministic in
-// name only. Array order is the wire's own and is honoured as it stands.
+// name only. Array order is the wire's own and is honoured as it stands. The
+// typed walk below visits in the same order, so typing a position never moves
+// which declaration is first.
 func seedWalkValue(v wire.Value, seeds *map[string]wire.Value) {
 	switch t := v.(type) {
 	case wire.Node:
-		seedWalkValue(t.Kind, seeds)
-		seedWalkFields(t.Extras, seeds)
+		seedWalkNode(t, seeds)
 	case wire.Arr:
 		for _, item := range t {
 			seedWalkValue(item, seeds)
 		}
 	case wire.Obj:
 		if t.Tag == "State" {
-			recordSeed(t, seeds)
+			recordSeed(t, t.Fields["defaultValue"], seeds)
 		}
 		// Keep descending whatever the tag: a `Local` re-sync source, an `I18n`
 		// argument, or a `Transform` param's `from` can nest another binding
 		// underneath this one.
-		seedWalkFields(t.Fields, seeds)
+		for _, name := range sortedNames(t.Fields) {
+			seedWalkValue(t.Fields[name], seeds)
+		}
 	}
 }
 
-func seedWalkFields(fields map[string]wire.Value, seeds *map[string]wire.Value) {
-	if len(fields) == 0 {
+// seedWalkNode types a node by its kind's row and its envelope's.
+func seedWalkNode(n wire.Node, seeds *map[string]wire.Value) {
+	var rows []idl.Field
+	if k, ok := idl.KindByTag(n.Kind.Tag); ok {
+		rows = k.Fields
+	}
+	seedWalkFields(n.Kind.Fields, rows, nil, seeds)
+	seedWalkFields(n.Extras, idl.NodeFields, nil, seeds)
+}
+
+// seedWalkFields walks an object's members in sorted order, each at the type
+// its row declares (with a union's type variable bound to arg), and
+// structurally where no row declares it.
+func seedWalkFields(fields map[string]wire.Value, rows []idl.Field, arg *idl.Type, seeds *map[string]wire.Value) {
+	for _, name := range sortedNames(fields) {
+		v := fields[name]
+		if row, ok := fieldRow(rows, name); ok {
+			seedWalkTyped(v, bindVar(row.Type, arg), seeds)
+		} else {
+			seedWalkValue(v, seeds)
+		}
+	}
+}
+
+// seedWalkTyped descends one value at the type t its position declares. A value
+// whose shape is not the one t describes is walked structurally.
+func seedWalkTyped(v wire.Value, t idl.Type, seeds *map[string]wire.Value) {
+	if n, ok := v.(wire.Node); ok {
+		seedWalkNode(n, seeds)
 		return
 	}
+	switch t.Kind {
+	case idl.THosted:
+		if t.Elem != nil {
+			seedWalkTyped(v, *t.Elem, seeds)
+			return
+		}
+	case idl.TList:
+		if arr, ok := v.(wire.Arr); ok && t.Elem != nil {
+			for _, item := range arr {
+				seedWalkTyped(item, *t.Elem, seeds)
+			}
+			return
+		}
+	case idl.TMap:
+		if obj, ok := v.(wire.Obj); ok && obj.Tag == "" && t.Elem != nil {
+			for _, name := range sortedNames(obj.Fields) {
+				seedWalkTyped(obj.Fields[name], *t.Elem, seeds)
+			}
+			return
+		}
+	case idl.TRecord:
+		if obj, ok := v.(wire.Obj); ok {
+			if r, found := idl.RecordByName(t.Name); found {
+				seedWalkFields(obj.Fields, r.Fields, nil, seeds)
+				return
+			}
+		}
+	case idl.TUnion:
+		if obj, ok := v.(wire.Obj); ok {
+			if u, found := idl.UnionByName(t.Name); found {
+				if c, found := u.Case(obj.Tag); found {
+					var arg *idl.Type
+					if len(t.Args) == 1 {
+						arg = &t.Args[0]
+					}
+					if obj.Tag == "State" && t.Name == "Binding" {
+						seedWalkState(obj, arg, seeds)
+						return
+					}
+					seedWalkFields(obj.Fields, c.Fields, arg, seeds)
+					return
+				}
+			}
+		}
+	}
+	seedWalkValue(v, seeds)
+}
+
+// seedWalkState records a `State` at a typed position: its default seeds only
+// where the slot can read it. An unreadable default declares nothing and is not
+// walked into — it resolves to nothing, so nothing inside it is a declaration.
+func seedWalkState(obj wire.Obj, arg *idl.Type, seeds *map[string]wire.Value) {
+	declared, present := obj.Fields["defaultValue"]
+	if !present {
+		return
+	}
+	if arg == nil {
+		recordSeed(obj, declared, seeds)
+		seedWalkValue(declared, seeds)
+		return
+	}
+	if read, ok := readDefault(arg.Kind, declared); ok {
+		recordSeed(obj, read, seeds)
+		seedWalkTyped(read, *arg, seeds)
+	}
+}
+
+// readDefault reads a declared default as the scalar a slot types it, by the
+// reference host's readers (`requireString` / `requireBool` / `requireFloat` /
+// `requireInt`): a JSON string; a JSON boolean; any JSON number or one of §7's
+// three sentinel strings; a finite integral number inside the signed 32-bit
+// range. Each first unwraps a `Static` envelope (§3.6). A slot that is not a
+// scalar reads its default as carried.
+func readDefault(slot idl.TypeKind, v wire.Value) (wire.Value, bool) {
+	switch slot {
+	case idl.TStr, idl.TBool, idl.TFloat, idl.TInt:
+	default:
+		return v, true
+	}
+	if obj, ok := v.(wire.Obj); ok && obj.Tag == "Static" {
+		if inner, has := obj.Fields["value"]; has {
+			v = inner
+		}
+	}
+	switch slot {
+	case idl.TStr:
+		_, ok := v.(wire.Str)
+		return v, ok
+	case idl.TBool:
+		_, ok := v.(wire.Bool)
+		return v, ok
+	case idl.TFloat:
+		switch t := v.(type) {
+		case wire.Int, wire.Float:
+			return v, true
+		case wire.Str:
+			return v, t == "NaN" || t == "Infinity" || t == "-Infinity"
+		}
+		return v, false
+	default: // idl.TInt
+		var f float64
+		switch t := v.(type) {
+		case wire.Int:
+			f = float64(t)
+		case wire.Float:
+			f = float64(t)
+		default:
+			return v, false
+		}
+		return v, !math.IsInf(f, 0) && !math.IsNaN(f) && f == math.Floor(f) && f >= math.MinInt32 && f <= math.MaxInt32
+	}
+}
+
+// bindVar replaces a union's type variable in t with arg.
+func bindVar(t idl.Type, arg *idl.Type) idl.Type {
+	if arg == nil {
+		return t
+	}
+	if t.Kind == idl.TVar {
+		return *arg
+	}
+	if len(t.Args) > 0 {
+		args := make([]idl.Type, len(t.Args))
+		for i, a := range t.Args {
+			args[i] = bindVar(a, arg)
+		}
+		t.Args = args
+	}
+	if t.Elem != nil {
+		elem := bindVar(*t.Elem, arg)
+		t.Elem = &elem
+	}
+	return t
+}
+
+func fieldRow(rows []idl.Field, name string) (idl.Field, bool) {
+	for _, f := range rows {
+		if f.Name == name {
+			return f, true
+		}
+	}
+	return idl.Field{}, false
+}
+
+func sortedNames(fields map[string]wire.Value) []string {
 	names := make([]string, 0, len(fields))
 	for name := range fields {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	for _, name := range names {
-		seedWalkValue(fields[name], seeds)
-	}
+	return names
 }
 
-// recordSeed applies rules 1, 4 and 5 to one `Binding.State` object.
-func recordSeed(obj wire.Obj, seeds *map[string]wire.Value) {
+// recordSeed applies rules 1, 4 and 5 to one `Binding.State` object whose
+// default, as its slot reads it, is declared.
+func recordSeed(obj wire.Obj, declared wire.Value, seeds *map[string]wire.Value) {
 	key, ok := obj.Fields["key"].(wire.Str)
-	if !ok {
-		return
-	}
-	declared, present := obj.Fields["defaultValue"]
-	if !present {
+	if !ok || declared == nil {
 		return // rule 1 — a reader that declares nothing seeds nothing.
 	}
 	if strings.HasPrefix(string(key), HostReservedStatePrefix) {

@@ -750,10 +750,10 @@ var bindingSlots = map[bindingSlot]string{
 	{"Switch", "On"}:           "on",
 }
 
-func replaceBindingSlot(slot string, binding wire.Value, kind wire.Obj) (wire.Obj, bool) {
+func replaceBindingSlot(slot string, binding wire.Value, kind wire.Obj) (wire.Obj, string, bool) {
 	camel, ok := bindingSlots[bindingSlot{kind.Tag, slot}]
 	if !ok {
-		return wire.Obj{}, false
+		return wire.Obj{}, "", false
 	}
 	out := withKindField(kind, camel, binding)
 	if kind.Tag == "Switch" {
@@ -761,5 +761,31 @@ func replaceBindingSlot(slot string, binding wire.Value, kind wire.Obj) (wire.Ob
 		// replaces it, so the switch holds exactly one of the two (§3.2).
 		delete(out.Fields, "stateKey")
 	}
-	return out, true
+	return out, camel, true
+}
+
+// staticUnreadable reports why a ReplaceBinding's Static value cannot be read
+// at the member it was written to, or "" when it can (WIRE_FORMAT §3.4, Phase
+// 2943). The op carries its binding untyped (§5), so the value is read by the
+// slot's own decode rule: the node, holding it at that member, is re-encoded
+// and decoded by this host's node decoder, and a refusal AT that member is the
+// slot's. Only a Static is read: a default the slot cannot read is carried.
+func staticUnreadable(binding wire.Value, n wire.Node, camel string) string {
+	if b, ok := binding.(wire.Obj); !ok || b.Tag != "Static" {
+		return ""
+	}
+	text, err := wire.EncodeNode(n)
+	if err != nil {
+		return err.Error()
+	}
+	_, err = wire.DecodeNode(text)
+	var de *wire.DecodeError
+	if !errors.As(err, &de) {
+		return ""
+	}
+	at := "$.kind." + camel
+	if de.Path != at && !strings.HasPrefix(de.Path, at+".") && !strings.HasPrefix(de.Path, at+"[") {
+		return ""
+	}
+	return de.Error()
 }
