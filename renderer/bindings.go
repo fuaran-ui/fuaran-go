@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/fuaran-ui/fuaran-go/wire"
+	"github.com/fuaran-ui/fuaran-go/wire/idl"
 )
 
 // Text-source, binding, and number-format resolution for the server renderer.
@@ -265,6 +266,35 @@ func resolveBinding(binding wire.Value, sources BindingSources) (wire.Value, err
 		}
 	}
 	return nil, nil
+}
+
+// resolveBindingAt is resolveBinding at a typed scalar slot (Phase 2945): an
+// unwritten State / Filter / Selection resolves to its declared default only
+// where the slot can READ it (readDefault, the reference host's readers). A
+// default it cannot read resolves to nothing for the reader that declares it,
+// as an absent one does (WIRE_FORMAT §5, *An unreadable `defaultValue` is a
+// VALUE*, rule 2; ruled 2026-12-03). A written value is the host's and is
+// returned as resolveBinding returns it.
+func resolveBindingAt(binding wire.Value, sources BindingSources, slot idl.TypeKind) (wire.Value, error) {
+	if obj, ok := binding.(wire.Obj); ok && (obj.Tag == "State" || obj.Tag == "Filter" || obj.Tag == "Selection") {
+		if declared, has := obj.Fields["defaultValue"]; has {
+			key, keyed := bindingKey(obj)
+			if _, written := sources.Values[key]; !keyed || !written {
+				if read, readable := readDefault(slot, declared); readable {
+					return read, nil
+				}
+				return nil, nil
+			}
+		}
+	}
+	return resolveBinding(binding, sources)
+}
+
+// resolveAt is the renderer's view of resolveBindingAt, on resolve's pattern.
+func (r *renderer) resolveAt(binding wire.Value, slot idl.TypeKind) wire.Value {
+	v, err := resolveBindingAt(binding, r.sources, slot)
+	r.note(err)
+	return v
 }
 
 // bindingKey returns the host-sources lookup key for a decoded binding: State
