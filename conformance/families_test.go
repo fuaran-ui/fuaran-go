@@ -70,6 +70,7 @@ var hostCorpusFamilies = map[string]any{
 	"server-driven":             familyNotApplicable("this host neither produces nor applies a server-driven frame (WIRE_FORMAT section 33); only the reference host does today"),
 	"apply/duplicateIdsApply":   "covered",
 	"apply/limitsApply":         "covered",
+	"apply/slotReachApply":      "covered",
 	"apply/styleNormaliseApply": "covered",
 	"apply/updatePropApply":     "covered",
 	"apply/skeletonApply":       familyPending("the apply engine's suite does not yet run the skeleton-apply vectors"),

@@ -716,25 +716,38 @@ type bindingSlot struct {
 }
 
 // bindingSlots maps (kind tag, op slot) -> the camelCase binding-bearing key.
+// A kind's slots are exactly its binding-typed fields (WIRE_FORMAT §3.4,
+// Phase 2942), each named by its PascalCase field name; any other name is
+// SlotNotFound. The pre-rename "Source" on Metric / LabelValueRow is not a
+// slot: the 0.2.0 rename was a clean break (ruled 2026-12-03).
 var bindingSlots = map[bindingSlot]string{
-	// 0.2.0 rename law — Metric / LabelValueRow bind their scalar `value`
-	// slot; the pre-rename "Source" slot name stays accepted (read-compat:
-	// persisted op logs replay), targeting the same wire key.
-	{"Metric", "Value"}:         "value",
-	{"Metric", "Source"}:        "value",
-	{"Metric", "Trend"}:         "trend",
-	{"Sparkline", "Source"}:     "source",
-	{"Progress", "Fraction"}:    "fraction",
-	{"LabelValueRow", "Value"}:  "value",
-	{"LabelValueRow", "Source"}: "value",
-	{"Stepper", "ActiveStep"}:   "activeStep",
-	{"Button", "Disabled"}:      "disabled",
-	{"Select", "Disabled"}:      "disabled",
-	{"Form", "Disabled"}:        "disabled",
-	{"FileUpload", "Disabled"}:  "disabled",
-	{"DataGrid", "Source"}:      "source",
-	{"Chart", "Source"}:         "source",
-	{"Map", "Source"}:           "source",
+	{"Metric", "Value"}:        "value",
+	{"Metric", "Trend"}:        "trend",
+	{"Sparkline", "Source"}:    "source",
+	{"Progress", "Fraction"}:   "fraction",
+	{"LabelValueRow", "Value"}: "value",
+	{"Stepper", "ActiveStep"}:  "activeStep",
+	{"Tabs", "ActiveIndex"}:    "activeIndex",
+	{"Tabs", "ActiveTag"}:      "activeTag",
+	{"Disclosure", "Open"}:     "open",
+	{"Modal", "Open"}:          "open",
+	{"Toast", "Open"}:          "open",
+	{"Button", "Disabled"}:     "disabled",
+	{"Select", "Disabled"}:     "disabled",
+	{"Select", "Source"}:       "source",
+	{"Select", "Value"}:        "value",
+	{"Select", "Values"}:       "values",
+	{"Form", "Disabled"}:       "disabled",
+	{"FileUpload", "Disabled"}: "disabled",
+	{"DataGrid", "Source"}:     "source",
+	{"DataGrid", "RowTotal"}:   "rowTotal",
+	{"Chart", "Source"}:        "source",
+	{"Map", "Source"}:          "source",
+	{"Image", "Src"}:           "src",
+	{"Embed", "Src"}:           "src",
+	{"Media", "Src"}:           "src",
+	{"Link", "Href"}:           "href",
+	{"Switch", "On"}:           "on",
 }
 
 func replaceBindingSlot(slot string, binding wire.Value, kind wire.Obj) (wire.Obj, bool) {
@@ -742,5 +755,11 @@ func replaceBindingSlot(slot string, binding wire.Value, kind wire.Obj) (wire.Ob
 	if !ok {
 		return wire.Obj{}, false
 	}
-	return withKindField(kind, camel, binding), true
+	out := withKindField(kind, camel, binding)
+	if kind.Tag == "Switch" {
+		// `stateKey` is the compact spelling of the same selector: the op
+		// replaces it, so the switch holds exactly one of the two (§3.2).
+		delete(out.Fields, "stateKey")
+	}
+	return out, true
 }
