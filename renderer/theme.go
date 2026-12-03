@@ -1,7 +1,6 @@
 package renderer
 
 import (
-	"regexp"
 	"strings"
 
 	"github.com/fuaran-ui/fuaran-go/wire"
@@ -64,11 +63,25 @@ var kindClassMap = map[string]string{
 	"FragmentRef":   "fuaran-kind-fragment-ref",
 }
 
-var classFragmentRe = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
-
-// sanitiseClassFragment replaces any char outside [a-zA-Z0-9_-] with '-'.
+// sanitiseClassFragment applies the class-fragment rule (WIRE_FORMAT 25.7):
+// every UTF-16 code unit outside [a-zA-Z0-9_-] becomes '-', one for one, so a
+// rune above U+FFFF (a surrogate pair) becomes "--". Case and '_' are kept and
+// a run is not collapsed. The one copy, shared by the kind class and the
+// Custom placeholder.
 func sanitiseClassFragment(raw string) string {
-	return classFragmentRe.ReplaceAllString(raw, "-")
+	var b strings.Builder
+	b.Grow(len(raw))
+	for _, r := range raw {
+		switch {
+		case r < 0x80 && (r == '_' || r == '-' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'):
+			b.WriteRune(r)
+		case r > 0xFFFF:
+			b.WriteString("--")
+		default:
+			b.WriteByte('-')
+		}
+	}
+	return b.String()
 }
 
 // boxKindClass derives a Box's fuaran-kind-* hook from role + layout mode:
