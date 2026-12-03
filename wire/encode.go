@@ -116,7 +116,85 @@ func appendFloat(sb *strings.Builder, f float64) {
 	}
 }
 
+// staticAsCarried writes a ReplaceBinding's Static value as carried (Phase 2944;
+// WIRE_FORMAT.md §5, Inside an op, ruled 2026-12-02). The op does not type the
+// value, so an object or an array is written canonically, rule 4 inside it: a
+// member that is or holds a null is not written, and a value still holding a
+// null (an array element, at any depth) is not written at all.
+func staticAsCarried(o Obj) Obj {
+	b, ok := o.Fields["binding"].(Obj)
+	if !ok || b.Tag != "Static" {
+		return o
+	}
+	switch b.Fields["value"].(type) {
+	case Arr, Obj:
+	default:
+		return o
+	}
+	value := pruneNullValue(b.Fields["value"])
+	binding := Obj{Tag: b.Tag, Fields: make(map[string]Value, len(b.Fields))}
+	for k, v := range b.Fields {
+		binding.Fields[k] = v
+	}
+	if valueHoldsNull(value) {
+		delete(binding.Fields, "value")
+	} else {
+		binding.Fields["value"] = value
+	}
+	out := Obj{Tag: o.Tag, Fields: make(map[string]Value, len(o.Fields))}
+	for k, v := range o.Fields {
+		out.Fields[k] = v
+	}
+	out.Fields["binding"] = binding
+	return out
+}
+
+// valueHoldsNull reports a value that is or holds a null (§5 rule 4).
+func valueHoldsNull(v Value) bool {
+	switch t := v.(type) {
+	case Null:
+		return true
+	case Arr:
+		for _, item := range t {
+			if valueHoldsNull(item) {
+				return true
+			}
+		}
+	case Obj:
+		for _, f := range t.Fields {
+			if valueHoldsNull(f) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// pruneNullValue drops every object member that is or holds a null.
+func pruneNullValue(v Value) Value {
+	switch t := v.(type) {
+	case Arr:
+		out := make(Arr, len(t))
+		for i, item := range t {
+			out[i] = pruneNullValue(item)
+		}
+		return out
+	case Obj:
+		out := Obj{Tag: t.Tag, Fields: make(map[string]Value, len(t.Fields))}
+		for k, f := range t.Fields {
+			if !valueHoldsNull(f) {
+				out.Fields[k] = f
+			}
+		}
+		return out
+	}
+	return v
+}
+
 func appendObj(sb *strings.Builder, o Obj) error {
+	if o.Tag == "ReplaceBinding" {
+		o = staticAsCarried(o)
+	}
 	if isRowFeedKind(o) {
 		if err := checkRowFeed(o.Fields["source"]); err != nil {
 			return err
