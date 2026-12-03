@@ -17,7 +17,8 @@ import (
 // that takes the tree past a wire limit is refused with LimitExceeded. The same
 // runner certifies apply/duplicate-ids-apply.json (Phase 2172) and
 // apply/style-normalise-apply.json (Phase 2313), apply/update-prop-apply.json
-// (Phase 1925) and apply/slot-reach-apply.json (Phase 2942), and checks CanApply against Apply on every vector. Each vector's tree and op are
+// (Phase 1925), apply/slot-reach-apply.json (Phase 2942) and
+// apply/replace-binding-value-apply.json (Phase 2943), and checks CanApply against Apply on every vector. Each vector's tree and op are
 // decoded by this host's own decoder and applied; an accepting vector that pins
 // `expected.tree` also requires the applied tree to re-encode to those bytes.
 
@@ -56,6 +57,14 @@ func TestUpdatePropApplyCorpus(t *testing.T) { certifyApplyFamily(t, "updateProp
 // (Phase 2942): ReplaceBinding reaches every binding-typed field of a kind and
 // refuses any other name, the retired Source included, with SlotNotFound.
 func TestSlotReachApplyCorpus(t *testing.T) { certifyApplyFamily(t, "slotReachApply") }
+
+// TestReplaceBindingValueApplyCorpus certifies the
+// apply/replace-binding-value-apply.json family (Phase 2943): a ReplaceBinding
+// whose Static value the slot cannot read is refused with KindMismatch, and an
+// unreadable default is carried.
+func TestReplaceBindingValueApplyCorpus(t *testing.T) {
+	certifyApplyFamily(t, "replaceBindingValueApply")
+}
 
 // certifyApplyFamily decodes and applies every vector of one apply/ family.
 func certifyApplyFamily(t *testing.T, familyID string) {

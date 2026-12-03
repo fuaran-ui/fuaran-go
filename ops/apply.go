@@ -231,9 +231,14 @@ func applyOne(op wire.Obj, root wire.Node) (wire.Node, *ApplyError) {
 		if !found {
 			return root, apErr(CodeNodeNotFound, fmt.Sprintf("Node '%s' not found in tree.", target))
 		}
-		newKind, slotFound := replaceBindingSlot(slot, fields["binding"], node.Kind)
+		newKind, camel, slotFound := replaceBindingSlot(slot, fields["binding"], node.Kind)
 		if !slotFound {
 			return root, apErr(CodeSlotNotFound, fmt.Sprintf("Binding slot '%s' not found on node '%s'.", slot, target))
+		}
+		written := wire.Node{ID: node.ID, Kind: newKind, Extras: node.Extras}
+		if why := staticUnreadable(fields["binding"], written, camel); why != "" {
+			return root, apErr(CodeKindMismatch, fmt.Sprintf(
+				"Binding inner value does not match %s.%s expected type: %s", node.Kind.Tag, slot, why))
 		}
 		tree, _ := mapNode(target, func(n wire.Node) wire.Node {
 			return wire.Node{ID: n.ID, Kind: newKind, Extras: n.Extras}
