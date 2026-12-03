@@ -232,6 +232,12 @@ func applyOne(op wire.Obj, root wire.Node) (wire.Node, *ApplyError) {
 			return root, apErr(CodeNodeNotFound, fmt.Sprintf("Node '%s' not found in tree.", target))
 		}
 		newKind, camel, slotFound := replaceBindingSlot(slot, fields["binding"], node.Kind)
+		// A multi-select carries `values` and no `value` (§3.2), so it has no
+		// `Value` slot, whatever the binding (§3.4, ruled 2026-12-03, Phase 2954).
+		if multiple, ok := node.Kind.Fields["multiple"].(wire.Bool); ok && bool(multiple) &&
+			node.Kind.Tag == "Select" && slot == "Value" {
+			slotFound = false
+		}
 		if !slotFound {
 			return root, apErr(CodeSlotNotFound, fmt.Sprintf("Binding slot '%s' not found on node '%s'.", slot, target))
 		}
