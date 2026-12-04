@@ -719,15 +719,23 @@ func nestedLeafRow(kindTag, listKey, leafKey string) *idl.Field {
 // node. It is derived from the generated table, never listed, so a member a
 // later revision declares is reached as soon as it is declared.
 func reachedMember(kindTag, path string) (*idl.Field, bool) {
-	k, ok := idl.KindByTag(kindTag)
-	if !ok || path == "" || path[0] < 'A' || path[0] > 'Z' {
-		return nil, false
-	}
-	row, ok := k.Field(strings.ToLower(path[:1]) + path[1:])
+	row, ok := declaredMember(kindTag, path)
 	if !ok || row.Optionality == idl.HostOnly || row.Type.Kind == idl.TFn || holdsNode(row.Type, map[string]bool{}) {
 		return nil, false
 	}
 	return row, true
+}
+
+// declaredMember returns the IDL row of the member a top-level UpdateProp path
+// names by its PascalCase field name, reached or not. A refusal at a declared
+// member is PathNotSupportedYet, and at any other name FieldNotFound (ruled
+// Phase 2950).
+func declaredMember(kindTag, path string) (*idl.Field, bool) {
+	k, ok := idl.KindByTag(kindTag)
+	if !ok || path == "" || path[0] < 'A' || path[0] > 'Z' {
+		return nil, false
+	}
+	return k.Field(strings.ToLower(path[:1]) + path[1:])
 }
 
 // holdsNode reports whether a value of the type can carry a node: a node, or a

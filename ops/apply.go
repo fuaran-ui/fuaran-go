@@ -564,6 +564,13 @@ func applyUpdateProp(fields map[string]wire.Value, root wire.Node) (wire.Node, *
 					return tree, err
 				}
 				outcome = writeReached(row, value, node)
+			} else if _, declared := declaredMember(node.Kind.Tag, path); declared {
+				// A declared member the rule does not reach (a closure, or one
+				// that holds a node) is PathNotSupportedYet (ruled Phase 2950).
+				outcome = fieldOutcome{tag: outcomeNotSupported}
+			} else {
+				// An undeclared name is an unknown root field (§3.4).
+				outcome = fieldOutcome{tag: outcomeUnknownField}
 			}
 		}
 		switch outcome.tag {
