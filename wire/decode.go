@@ -2563,7 +2563,7 @@ func decodeJSONPassthrough(w *walkState, raw any, _ string) Value {
 	return fromJSON(raw)
 }
 
-// The shape-checked structural readers (Phase 2967 finding F2): a member the
+// The shape-checked structural readers (Phase 2967 findings F2, F5): a member the
 // IDL declares as an object (a map or a record) or as a list refuses a value of
 // any other JSON shape with WRONG_TYPE at the member, as the other hosts do,
 // and carries a well-shaped one as the structural reader beneath it would. An
@@ -4460,7 +4460,7 @@ func (handArms) armCustom(w *walkState, obj map[string]any, path string) Obj {
 	s.field("componentId", decodeString)
 	s.field("props", objectShaped(decodeJSONValue))
 	s.field("contentHash", objectShaped(decodeJSONValue))
-	s.field("exposedNodeIds", decodeJSONValue)
+	s.field("exposedNodeIds", listShaped(decodeJSONValue))
 	return s.build("Custom")
 }
 
@@ -4600,7 +4600,7 @@ func (handArms) armMount(w *walkState, obj map[string]any, path string) Obj {
 	s := newKindSpec(w, obj, path, &idl.KindMount)
 	s.field("scopeId", decodeString)
 	s.field("channel", decodeGuestChannel)
-	s.field("capabilities", decodeJSONValue)
+	s.field("capabilities", listShaped(decodeJSONValue))
 	return s.build("Mount")
 }
 

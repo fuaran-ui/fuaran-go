@@ -211,6 +211,12 @@ func TestNodeRejects(t *testing.T) {
 		{"custom contentHash not object", `{"id":"x","kind":{"$type":"Custom","componentId":"c","contentHash":"sha256:abc","moduleId":"m","props":{}}}`, CodeWrongType, "$.kind.contentHash"},
 		{"fragment holes not list", `{"id":"x","kind":{"$type":"FragmentDecl","body":{"id":"b","kind":{"$type":"Skeleton","rows":1}},"holes":true,"name":"f"}}`, CodeWrongType, "$.kind.holes"},
 		{"fragment effect not object", `{"id":"x","kind":{"$type":"FragmentDecl","body":{"id":"b","kind":{"$type":"Skeleton","rows":1}},"effect":"Pure","name":"f"}}`, CodeWrongType, "$.kind.effect"},
+		// Phase 2967 finding F5 — the same at Custom.exposedNodeIds and
+		// Mount.capabilities, both a list of strings.
+		{"custom exposedNodeIds not list", `{"id":"x","kind":{"$type":"Custom","componentId":"c","exposedNodeIds":true,"moduleId":"m","props":{}}}`, CodeWrongType, "$.kind.exposedNodeIds"},
+		{"custom exposedNodeIds an object", `{"id":"x","kind":{"$type":"Custom","componentId":"c","exposedNodeIds":{},"moduleId":"m","props":{}}}`, CodeWrongType, "$.kind.exposedNodeIds"},
+		{"mount capabilities not list", `{"id":"x","kind":{"$type":"Mount","capabilities":"net","channel":{"direction":"OutOnly"},"scopeId":"g"}}`, CodeWrongType, "$.kind.capabilities"},
+		{"mount capabilities an object", `{"id":"x","kind":{"$type":"Mount","capabilities":{},"channel":{"direction":"OutOnly"},"scopeId":"g"}}`, CodeWrongType, "$.kind.capabilities"},
 		// Phase 2928 — an untyped object is the bare pair only with both ends;
 		// anything less is read as a binding and refused for its discriminator.
 		{"date range value empty", dateRangeForm(`{}`), CodeMissingField, "$.kind.fields[0].kind.value.$type"},
