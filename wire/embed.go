@@ -114,6 +114,19 @@ func DecodeSkeletonRows(v Value) (Value, error) {
 	return readThrough(decodeSkeletonRows, v)
 }
 
+// UnwrapStatic is unwrapStaticAny over a decoded Value: a Static envelope
+// around a value reads as that value at a plain-scalar slot (§3.6), so a write
+// path reading a bool, string or float member admits the envelope exactly where
+// the decoder does. Anything else passes through untouched.
+func UnwrapStatic(v Value) Value {
+	if o, ok := v.(Obj); ok && o.Tag == "Static" {
+		if inner, ok := o.Fields["value"]; ok {
+			return inner
+		}
+	}
+	return v
+}
+
 func readThrough(dec fieldDecoder, v Value) (out Value, err error) {
 	text, encErr := encodeValue(v)
 	if encErr != nil {

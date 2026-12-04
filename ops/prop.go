@@ -148,8 +148,10 @@ func coerceSkeletonRows(v wire.Value) coerced {
 	return coerced{ok: true, value: rows}
 }
 
+// coerceFloat, coerceBool and coerceString read the member as the decoder
+// does (§3.4), so a Static envelope around the scalar unwraps first (§3.6).
 func coerceFloat(v wire.Value) coerced {
-	switch t := v.(type) {
+	switch t := wire.UnwrapStatic(v).(type) {
 	case wire.Int:
 		return coerced{ok: true, value: wire.Float(t)}
 	case wire.Float:
@@ -159,14 +161,14 @@ func coerceFloat(v wire.Value) coerced {
 }
 
 func coerceBool(v wire.Value) coerced {
-	if b, ok := v.(wire.Bool); ok {
+	if b, ok := wire.UnwrapStatic(v).(wire.Bool); ok {
 		return coerced{ok: true, value: b}
 	}
 	return coerced{detail: "expected a boolean"}
 }
 
 func coerceString(v wire.Value) coerced {
-	if s, ok := v.(wire.Str); ok {
+	if s, ok := wire.UnwrapStatic(v).(wire.Str); ok {
 		return coerced{ok: true, value: s}
 	}
 	return coerced{detail: "expected a string"}
