@@ -2563,6 +2563,26 @@ func decodeJSONPassthrough(w *walkState, raw any, _ string) Value {
 	return fromJSON(raw)
 }
 
+// The shape-checked structural readers (Phase 2967 finding F2): a member the
+// IDL declares as an object (a map or a record) or as a list refuses a value of
+// any other JSON shape with WRONG_TYPE at the member, as the other hosts do,
+// and carries a well-shaped one as the structural reader beneath it would. An
+// UpdateProp at the member is read by the same rule, since its value is applied
+// through this decoder.
+func objectShaped(inner fieldDecoder) fieldDecoder {
+	return func(w *walkState, raw any, path string) Value {
+		expectObject(raw, path)
+		return inner(w, raw, path)
+	}
+}
+
+func listShaped(inner fieldDecoder) fieldDecoder {
+	return func(w *walkState, raw any, path string) Value {
+		expectArray(raw, path)
+		return inner(w, raw, path)
+	}
+}
+
 // decodeGuestChannel decodes Mount's guest channel: direction is a closed DU
 // (OutOnly | TwoWay); messageShape is an optional string riding on TwoWay.
 func decodeGuestChannel(w *walkState, raw any, path string) Value {
@@ -4438,8 +4458,8 @@ func (handArms) armCustom(w *walkState, obj map[string]any, path string) Obj {
 	s := newKindSpec(w, obj, path, &idl.KindCustom)
 	s.field("moduleId", decodeString)
 	s.field("componentId", decodeString)
-	s.field("props", decodeJSONValue)
-	s.field("contentHash", decodeJSONValue)
+	s.field("props", objectShaped(decodeJSONValue))
+	s.field("contentHash", objectShaped(decodeJSONValue))
 	s.field("exposedNodeIds", decodeJSONValue)
 	return s.build("Custom")
 }
@@ -4565,8 +4585,8 @@ func (handArms) armSwitch(w *walkState, obj map[string]any, path string) Obj {
 // about what is accepted or carried.
 func (handArms) armFragmentDecl(w *walkState, obj map[string]any, path string) Obj {
 	s := newKindSpec(w, obj, path, &idl.KindFragmentDecl)
-	s.field("holes", decodeJSONPassthrough)
-	s.field("effect", decodeJSONPassthrough)
+	s.field("holes", listShaped(decodeJSONPassthrough))
+	s.field("effect", objectShaped(decodeJSONPassthrough))
 	return s.build("FragmentDecl")
 }
 

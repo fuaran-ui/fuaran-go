@@ -204,6 +204,13 @@ func TestNodeRejects(t *testing.T) {
 		{"rows wrong type", `{"id":"x","kind":{"$type":"Skeleton","rows":"3"}}`, CodeWrongType, "$.kind.rows"},
 		{"unknown tone", `{"id":"x","kind":{"$type":"Skeleton","rows":1},"style":{"emphasis":"Normal","tone":"Magenta","weight":"Standard"}}`, CodeUnknownDUCase, "$.style.tone"},
 		{"null custom prop", `{"id":"x","kind":{"$type":"Custom","componentId":"c","moduleId":"m","props":{"k":null}}}`, CodeWrongType, "$.kind.props.k"},
+		// Phase 2967 finding F2 — a wrongly shaped value at a structured
+		// Custom / FragmentDecl member is WRONG_TYPE at the member.
+		{"custom props not object", `{"id":"x","kind":{"$type":"Custom","componentId":"c","moduleId":"m","props":true}}`, CodeWrongType, "$.kind.props"},
+		{"custom props a list", `{"id":"x","kind":{"$type":"Custom","componentId":"c","moduleId":"m","props":[]}}`, CodeWrongType, "$.kind.props"},
+		{"custom contentHash not object", `{"id":"x","kind":{"$type":"Custom","componentId":"c","contentHash":"sha256:abc","moduleId":"m","props":{}}}`, CodeWrongType, "$.kind.contentHash"},
+		{"fragment holes not list", `{"id":"x","kind":{"$type":"FragmentDecl","body":{"id":"b","kind":{"$type":"Skeleton","rows":1}},"holes":true,"name":"f"}}`, CodeWrongType, "$.kind.holes"},
+		{"fragment effect not object", `{"id":"x","kind":{"$type":"FragmentDecl","body":{"id":"b","kind":{"$type":"Skeleton","rows":1}},"effect":"Pure","name":"f"}}`, CodeWrongType, "$.kind.effect"},
 		// Phase 2928 — an untyped object is the bare pair only with both ends;
 		// anything less is read as a binding and refused for its discriminator.
 		{"date range value empty", dateRangeForm(`{}`), CodeMissingField, "$.kind.fields[0].kind.value.$type"},
