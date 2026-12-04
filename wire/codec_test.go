@@ -217,6 +217,11 @@ func TestNodeRejects(t *testing.T) {
 		{"custom exposedNodeIds an object", `{"id":"x","kind":{"$type":"Custom","componentId":"c","exposedNodeIds":{},"moduleId":"m","props":{}}}`, CodeWrongType, "$.kind.exposedNodeIds"},
 		{"mount capabilities not list", `{"id":"x","kind":{"$type":"Mount","capabilities":"net","channel":{"direction":"OutOnly"},"scopeId":"g"}}`, CodeWrongType, "$.kind.capabilities"},
 		{"mount capabilities an object", `{"id":"x","kind":{"$type":"Mount","capabilities":{},"channel":{"direction":"OutOnly"},"scopeId":"g"}}`, CodeWrongType, "$.kind.capabilities"},
+		// Phase 2967 finding F6 — both are a list of STRINGS, so a non-string
+		// element is refused at its own index, as the other hosts refuse it.
+		{"custom exposedNodeIds element not string", `{"id":"x","kind":{"$type":"Custom","componentId":"c","exposedNodeIds":[true],"moduleId":"m","props":{}}}`, CodeWrongType, "$.kind.exposedNodeIds[0]"},
+		{"mount capabilities element not string", `{"id":"x","kind":{"$type":"Mount","capabilities":[1],"channel":{"direction":"OutOnly"},"scopeId":"g"}}`, CodeWrongType, "$.kind.capabilities[0]"},
+		{"mount capabilities second element not string", `{"id":"x","kind":{"$type":"Mount","capabilities":["net",{}],"channel":{"direction":"OutOnly"},"scopeId":"g"}}`, CodeWrongType, "$.kind.capabilities[1]"},
 		// Phase 2928 — an untyped object is the bare pair only with both ends;
 		// anything less is read as a binding and refused for its discriminator.
 		{"date range value empty", dateRangeForm(`{}`), CodeMissingField, "$.kind.fields[0].kind.value.$type"},

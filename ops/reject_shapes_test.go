@@ -8,11 +8,12 @@ import (
 	"github.com/fuaran-ui/fuaran-go/wire"
 )
 
-// Phase 2967 findings F2 and F5 — a wrongly shaped value at Custom.props /
+// Phase 2967 findings F2, F5 and F6 — a wrongly shaped value at Custom.props /
 // Custom.contentHash / Custom.exposedNodeIds / FragmentDecl.holes /
 // FragmentDecl.effect / Mount.capabilities is refused
 // through UpdateProp by the same decode rule that refuses it in a whole node:
-// WRONG_TYPE at the member, carried as a KindMismatch on apply.
+// WRONG_TYPE at the member (at the element, for a non-string element of a
+// list of strings), carried as a KindMismatch on apply.
 func TestUpdatePropRefusesWronglyShapedStructuredMembers(t *testing.T) {
 	custom := `{"id":"c","kind":{"$type":"Custom","componentId":"w","moduleId":"m","props":{}}}`
 	fragment := `{"id":"f","kind":{"$type":"FragmentDecl","body":{"id":"b","kind":{"$type":"Skeleton","rows":1}},"name":"frag"}}`
@@ -30,6 +31,8 @@ func TestUpdatePropRefusesWronglyShapedStructuredMembers(t *testing.T) {
 		{"Custom.ExposedNodeIds an object", custom, "ExposedNodeIds", "exposedNodeIds", wire.Obj{Fields: map[string]wire.Value{}}},
 		{"Mount.Capabilities not a list", mount, "Capabilities", "capabilities", wire.Str("net")},
 		{"Mount.Capabilities an object", mount, "Capabilities", "capabilities", wire.Obj{Fields: map[string]wire.Value{}}},
+		{"Custom.ExposedNodeIds a non-string element", custom, "ExposedNodeIds", "exposedNodeIds[0]", wire.Arr{wire.Bool(true)}},
+		{"Mount.Capabilities a non-string element", mount, "Capabilities", "capabilities[1]", wire.Arr{wire.Str("net"), wire.Int(1)}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
