@@ -66,7 +66,15 @@ func TestReplaceBindingValueApplyCorpus(t *testing.T) {
 	certifyApplyFamily(t, "replaceBindingValueApply")
 }
 
-// certifyApplyFamily decodes and applies every vector of one apply/ family.
+// TestUpdatePropReachApplyCorpus certifies the apply/update-prop-reach-apply.json
+// family (Phase 2949): UpdateProp reaches every declared member but a
+// closure-typed or node-holding one, a binding-typed member applies as
+// ReplaceBinding, and the retired Box names stay reached. Its refusals name no
+// code: only the refusal is asserted.
+func TestUpdatePropReachApplyCorpus(t *testing.T) { certifyApplyFamily(t, "updatePropReachApply") }
+
+// certifyApplyFamily decodes and applies every vector of one apply/ family. A
+// reject vector naming no code requires a refusal, whatever its code.
 func certifyApplyFamily(t *testing.T, familyID string) {
 	root := corpusroot.ForTest(t)
 
@@ -131,7 +139,7 @@ func certifyApplyFamily(t *testing.T, familyID string) {
 				if !errors.As(applyErr, &ae) {
 					t.Fatalf("expected a %s refusal, got %v", v.Expected.Code, applyErr)
 				}
-				if string(ae.Code) != v.Expected.Code {
+				if v.Expected.Code != "" && string(ae.Code) != v.Expected.Code {
 					t.Fatalf("refusal code = %q, want %q", ae.Code, v.Expected.Code)
 				}
 			default:

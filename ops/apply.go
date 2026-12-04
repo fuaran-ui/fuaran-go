@@ -227,29 +227,7 @@ func applyOne(op wire.Obj, root wire.Node) (wire.Node, *ApplyError) {
 		if !targetOK || !slotOK || fields["binding"] == nil {
 			return root, errBadShape
 		}
-		node, found := FindNode(root, target)
-		if !found {
-			return root, apErr(CodeNodeNotFound, fmt.Sprintf("Node '%s' not found in tree.", target))
-		}
-		newKind, camel, slotFound := replaceBindingSlot(slot, fields["binding"], node.Kind)
-		// A multi-select carries `values` and no `value` (§3.2), so it has no
-		// `Value` slot, whatever the binding (§3.4, ruled 2026-12-03, Phase 2954).
-		if multiple, ok := node.Kind.Fields["multiple"].(wire.Bool); ok && bool(multiple) &&
-			node.Kind.Tag == "Select" && slot == "Value" {
-			slotFound = false
-		}
-		if !slotFound {
-			return root, apErr(CodeSlotNotFound, fmt.Sprintf("Binding slot '%s' not found on node '%s'.", slot, target))
-		}
-		written := wire.Node{ID: node.ID, Kind: newKind, Extras: node.Extras}
-		if why := staticUnreadable(fields["binding"], written, camel); why != "" {
-			return root, apErr(CodeKindMismatch, fmt.Sprintf(
-				"Binding inner value does not match %s.%s expected type: %s", node.Kind.Tag, slot, why))
-		}
-		tree, _ := mapNode(target, func(n wire.Node) wire.Node {
-			return wire.Node{ID: n.ID, Kind: newKind, Extras: n.Extras}
-		}, root)
-		return tree, nil
+		return applyReplaceBinding(target, slot, fields["binding"], root)
 
 	case "UpdateStyle":
 		// The whole record replaces the node's style; a record equal to the
@@ -519,6 +497,35 @@ func sameIDMultiset(children []wire.Node, order []string) bool {
 	return true
 }
 
+// applyReplaceBinding replaces the binding at a node's slot: a kind's slots are
+// exactly its binding-typed fields (§3.4). UpdateProp at a binding-typed member
+// applies through it, so the two ops are two spellings of one edit.
+func applyReplaceBinding(target, slot string, binding wire.Value, root wire.Node) (wire.Node, *ApplyError) {
+	node, found := FindNode(root, target)
+	if !found {
+		return root, apErr(CodeNodeNotFound, fmt.Sprintf("Node '%s' not found in tree.", target))
+	}
+	newKind, camel, slotFound := replaceBindingSlot(slot, binding, node.Kind)
+	// A multi-select carries `values` and no `value` (§3.2), so it has no
+	// `Value` slot, whatever the binding (§3.4, ruled 2026-12-03, Phase 2954).
+	if multiple, ok := node.Kind.Fields["multiple"].(wire.Bool); ok && bool(multiple) &&
+		node.Kind.Tag == "Select" && slot == "Value" {
+		slotFound = false
+	}
+	if !slotFound {
+		return root, apErr(CodeSlotNotFound, fmt.Sprintf("Binding slot '%s' not found on node '%s'.", slot, target))
+	}
+	written := wire.Node{ID: node.ID, Kind: newKind, Extras: node.Extras}
+	if why := staticUnreadable(binding, written, camel); why != "" {
+		return root, apErr(CodeKindMismatch, fmt.Sprintf(
+			"Binding inner value does not match %s.%s expected type: %s", node.Kind.Tag, slot, why))
+	}
+	tree, _ := mapNode(target, func(n wire.Node) wire.Node {
+		return wire.Node{ID: n.ID, Kind: newKind, Extras: n.Extras}
+	}, root)
+	return tree, nil
+}
+
 func applyUpdateProp(fields map[string]wire.Value, root wire.Node) (wire.Node, *ApplyError) {
 	path, pathOK := asStr(fields["path"])
 	target, targetOK := asStr(fields["target"])
@@ -543,8 +550,22 @@ func applyUpdateProp(fields map[string]wire.Value, root wire.Node) (wire.Node, *
 	}
 
 	if len(segs) == 1 && !segs[0].hasIndex {
-		// Top-level path — the per-kind flat field dispatch.
+		// Top-level path — the per-kind flat field dispatch answers first; a
+		// member it does not name is reached by §3.4's derived rule.
 		outcome := updateField(path, value, node.Kind)
+		if outcome.tag == outcomeUnknownField || outcome.tag == outcomeNotSupported {
+			if row, reached := reachedMember(node.Kind.Tag, path); reached {
+				if _, isNull := value.(wire.Null); isBindingType(row.Type) && !isNull {
+					tree, err := applyReplaceBinding(target, path, asBinding(value), root)
+					if err != nil && err.Code == CodeSlotNotFound {
+						return root, apErr(CodeFieldNotFound, fmt.Sprintf(
+							"Field '%s' not found on node '%s': %s", path, target, err.Message))
+					}
+					return tree, err
+				}
+				outcome = writeReached(row, value, node)
+			}
+		}
 		switch outcome.tag {
 		case outcomeUpdated:
 			return finish(outcome.kind)

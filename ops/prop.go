@@ -1,6 +1,8 @@
 package ops
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"strings"
 
@@ -565,7 +567,7 @@ type nestedList struct {
 }
 
 // nestedRecordLists mirrors the reference engines' nested legs: grid
-// Columns[i].{Label,Format,Width}, tabs TabHeaders[i].{Label,Icon,Disabled},
+// Columns[i].{Label,Field,Format,Width}, tabs TabHeaders[i].{Label,Icon,Disabled},
 // form Fields[i].{Label,Required,Help}. Chart YFields[i] is the indexed
 // scalar-leaf special case handled inline. Closure-bearing sub-fields are
 // never addressable.
@@ -577,8 +579,9 @@ var nestedRecordLists = map[string]map[string]nestedList{
 				"Label":  {"label", coerceString},
 				"Format": {"format", coerceCellFormat},
 				"Width":  {"width", coerceColumnWidth},
+				"Field":  {"field", coerceString},
 			},
-			leafOrder:     []string{"Label", "Format", "Width"},
+			leafOrder:     []string{"Label", "Field", "Format", "Width"},
 			closureLeaves: map[string]bool{"Value": true, "Kind": true},
 		},
 	},
@@ -706,6 +709,137 @@ func nestedLeafRow(kindTag, listKey, leafKey string) *idl.Field {
 	}
 	row, _ := rec.Field(leafKey)
 	return row
+}
+
+// ── UpdateProp reach (WIRE_FORMAT §3.4, Phase 2948) ────────────────────────
+
+// reachedMember returns the IDL row of the member a top-level UpdateProp path
+// names, when §3.4's rule reaches it: every member the kind declares, named by
+// its PascalCase field name, except a closure-typed member and one that holds a
+// node. It is derived from the generated table, never listed, so a member a
+// later revision declares is reached as soon as it is declared.
+func reachedMember(kindTag, path string) (*idl.Field, bool) {
+	k, ok := idl.KindByTag(kindTag)
+	if !ok || path == "" || path[0] < 'A' || path[0] > 'Z' {
+		return nil, false
+	}
+	row, ok := k.Field(strings.ToLower(path[:1]) + path[1:])
+	if !ok || row.Optionality == idl.HostOnly || row.Type.Kind == idl.TFn || holdsNode(row.Type, map[string]bool{}) {
+		return nil, false
+	}
+	return row, true
+}
+
+// holdsNode reports whether a value of the type can carry a node: a node, or a
+// list, map, option, record field, union case field or type argument that does.
+func holdsNode(t idl.Type, seen map[string]bool) bool {
+	if t.Kind == idl.TNode {
+		return true
+	}
+	if t.Elem != nil && holdsNode(*t.Elem, seen) {
+		return true
+	}
+	for _, a := range t.Args {
+		if holdsNode(a, seen) {
+			return true
+		}
+	}
+	if (t.Kind != idl.TRecord && t.Kind != idl.TUnion) || seen[t.Name] {
+		return false
+	}
+	seen[t.Name] = true
+	var rows []idl.Field
+	if t.Kind == idl.TRecord {
+		if r, ok := idl.RecordByName(t.Name); ok {
+			rows = r.Fields
+		}
+	} else if u, ok := idl.UnionByName(t.Name); ok {
+		for _, c := range u.Cases {
+			rows = append(rows, c.Fields...)
+		}
+	}
+	for _, f := range rows {
+		if f.Optionality != idl.HostOnly && holdsNode(f.Type, seen) {
+			return true
+		}
+	}
+	return false
+}
+
+// isBindingType reports whether a member is binding-typed: UpdateProp applies
+// at it as ReplaceBinding at that slot (§3.4).
+func isBindingType(t idl.Type) bool { return t.Kind == idl.TUnion && t.Name == "Binding" }
+
+// asBinding reads an UpdateProp value at a binding-typed member as the decoder
+// does: a binding object as itself, any other value as a Static (§3.6).
+func asBinding(value wire.Value) wire.Value {
+	if b, ok := value.(wire.Obj); ok {
+		if u, found := idl.UnionByName("Binding"); found {
+			if _, isCase := u.Case(b.Tag); isCase {
+				return b
+			}
+		}
+	}
+	return wire.Obj{Tag: "Static", Fields: map[string]wire.Value{"value": value}}
+}
+
+// writeReached writes a reached member the per-kind table does not name. The
+// node is encoded without the member, the op's value is set there as given
+// (null clears it), and the document is decoded by this host's node decoder:
+// the decoded kind is the result, so the value is read by the member's own
+// decode rule and an omitted default dropped, and the tree holds only what a
+// decode could have produced.
+func writeReached(row *idl.Field, value wire.Value, n wire.Node) fieldOutcome {
+	fields := make(map[string]wire.Value, len(n.Kind.Fields))
+	for k, v := range n.Kind.Fields {
+		if k != row.Name {
+			fields[k] = v
+		}
+	}
+	text, err := wire.EncodeNode(wire.Node{ID: n.ID, Kind: wire.Obj{Tag: n.Kind.Tag, Fields: fields}, Extras: n.Extras})
+	if _, isNull := value.(wire.Null); err == nil && !isNull {
+		text, err = withRawMember(text, row.Name, value)
+	}
+	var decoded wire.Node
+	if err == nil {
+		decoded, err = wire.DecodeNode(text)
+	}
+	if err != nil {
+		var de *wire.DecodeError
+		if errors.As(err, &de) && de.Code == wire.CodeLimitExceeded {
+			return fieldOutcome{tag: outcomeOverLimit, detail: err.Error()}
+		}
+		return fieldOutcome{tag: outcomeTypeMismatch, detail: err.Error()}
+	}
+	return fieldOutcome{tag: outcomeUpdated, kind: decoded.Kind}
+}
+
+// withRawMember sets a kind member of an encoded node to a value's own bytes,
+// so the decoder reads the value exactly as the op carried it (an encoder would
+// first normalise it, omitting a default the decoder may refuse to read).
+func withRawMember(nodeJSON, name string, value wire.Value) (string, error) {
+	member, err := wire.EncodeValue(value)
+	if err != nil {
+		return "", err
+	}
+	dec := json.NewDecoder(strings.NewReader(nodeJSON))
+	dec.UseNumber()
+	var doc map[string]any
+	if err := dec.Decode(&doc); err != nil {
+		return "", err
+	}
+	kind, ok := doc["kind"].(map[string]any)
+	if !ok {
+		return "", errors.New("the encoded node has no kind object")
+	}
+	kind[name] = json.RawMessage(member)
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(doc); err != nil {
+		return "", err
+	}
+	return strings.TrimRight(buf.String(), "\n"), nil
 }
 
 // ── ReplaceBinding slot surface ─────────────────────────────────────────────
