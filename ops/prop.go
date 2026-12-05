@@ -899,13 +899,40 @@ func replaceBindingSlot(slot string, binding wire.Value, kind wire.Obj) (wire.Ob
 	if !ok {
 		return wire.Obj{}, "", false
 	}
-	out := withKindField(kind, camel, binding)
 	if kind.Tag == "Switch" {
 		// `stateKey` is the compact spelling of the same selector: the op
-		// replaces it, so the switch holds exactly one of the two (§3.2).
+		// replaces it, so the switch holds exactly one of the two (§3.2). A
+		// State carrying no default is written in that compact spelling, as
+		// the node path writes it (§3.4, §5; fuaran#2956 finding F3).
+		if key, ok := stateKeyWithoutDefault(binding); ok {
+			out := withKindField(kind, "stateKey", key)
+			delete(out.Fields, camel)
+			return out, camel, true
+		}
+		out := withKindField(kind, camel, binding)
 		delete(out.Fields, "stateKey")
+		return out, camel, true
 	}
-	return out, camel, true
+	return withKindField(kind, camel, binding), camel, true
+}
+
+// stateKeyWithoutDefault is the key of a State binding that carries no
+// default (absent or null): the selector the compact `stateKey` spells.
+func stateKeyWithoutDefault(binding wire.Value) (wire.Str, bool) {
+	b, ok := binding.(wire.Obj)
+	if !ok || b.Tag != "State" {
+		return "", false
+	}
+	key, ok := b.Fields["key"].(wire.Str)
+	if !ok {
+		return "", false
+	}
+	for name, v := range b.Fields {
+		if _, isNull := v.(wire.Null); name != "key" && !isNull {
+			return "", false
+		}
+	}
+	return key, true
 }
 
 // readStatic reads a ReplaceBinding's Static value at the member it was written
