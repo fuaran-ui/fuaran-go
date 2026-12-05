@@ -4545,7 +4545,10 @@ func (handArms) armSwitch(w *walkState, obj map[string]any, path string) Obj {
 	s.field("default", decodeSingleNode)
 	if raw, ok := s.take("on"); ok {
 		s.take("stateKey") // consumed — `on` is authoritative
-		on := decodeBinding(w, raw, path+".on")
+		// Phase 2956 (ruled 2026-12-03): `on` is a Binding<string>, read as
+		// every other one is, so a Static holding anything but a string (null
+		// and no value included) is WRONG_TYPE at `on.value`, as at Link.href.
+		on := decodeBindingString(w, raw, path+".on")
 		if o, isObj := on.(Obj); isObj && o.Tag == "State" && len(o.Fields) == 1 {
 			s.set("stateKey", o.Fields["key"])
 		} else {
