@@ -908,28 +908,33 @@ func replaceBindingSlot(slot string, binding wire.Value, kind wire.Obj) (wire.Ob
 	return out, camel, true
 }
 
-// staticUnreadable reports why a ReplaceBinding's Static value cannot be read
-// at the member it was written to, or "" when it can (WIRE_FORMAT §3.4, Phase
-// 2943). The op carries its binding untyped (§5), so the value is read by the
-// slot's own decode rule: the node, holding it at that member, is re-encoded
-// and decoded by this host's node decoder, and a refusal AT that member is the
-// slot's. Only a Static is read: a default the slot cannot read is carried.
-func staticUnreadable(binding wire.Value, n wire.Node, camel string) string {
+// readStatic reads a ReplaceBinding's Static value at the member it was written
+// to (WIRE_FORMAT §3.4, Phases 2943 and 2955; the same rule as a State
+// default). The op carries its binding untyped (§5), so the value is read by
+// the slot's own decode rule: the node, holding it at that member, is
+// re-encoded and decoded by this host's node decoder, and the decoded kind is
+// the one written, so the tree holds the typed value the slot reads. A refusal
+// AT that member is the slot's and is returned as the reason. Only a Static is
+// read: any other binding, a default the slot cannot read included, is carried.
+func readStatic(binding wire.Value, n wire.Node, camel string) (wire.Obj, string) {
 	if b, ok := binding.(wire.Obj); !ok || b.Tag != "Static" {
-		return ""
+		return n.Kind, ""
 	}
 	text, err := wire.EncodeNode(n)
 	if err != nil {
-		return err.Error()
+		return n.Kind, err.Error()
 	}
-	_, err = wire.DecodeNode(text)
+	decoded, err := wire.DecodeNode(text)
+	if err == nil {
+		return decoded.Kind, ""
+	}
 	var de *wire.DecodeError
 	if !errors.As(err, &de) {
-		return ""
+		return n.Kind, ""
 	}
 	at := "$.kind." + camel
 	if de.Path != at && !strings.HasPrefix(de.Path, at+".") && !strings.HasPrefix(de.Path, at+"[") {
-		return ""
+		return n.Kind, ""
 	}
-	return de.Error()
+	return n.Kind, de.Error()
 }

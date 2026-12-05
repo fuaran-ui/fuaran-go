@@ -515,8 +515,8 @@ func applyReplaceBinding(target, slot string, binding wire.Value, root wire.Node
 	if !slotFound {
 		return root, apErr(CodeSlotNotFound, fmt.Sprintf("Binding slot '%s' not found on node '%s'.", slot, target))
 	}
-	written := wire.Node{ID: node.ID, Kind: newKind, Extras: node.Extras}
-	if why := staticUnreadable(binding, written, camel); why != "" {
+	newKind, why := readStatic(binding, wire.Node{ID: node.ID, Kind: newKind, Extras: node.Extras}, camel)
+	if why != "" {
 		return root, apErr(CodeKindMismatch, fmt.Sprintf(
 			"Binding inner value does not match %s.%s expected type: %s", node.Kind.Tag, slot, why))
 	}
