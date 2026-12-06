@@ -185,3 +185,50 @@ func TestUnreadableDefaultRendersAsNothing(t *testing.T) {
 		t.Errorf("Progress.fraction read its string default: %s", html)
 	}
 }
+
+// Phase 2960 — a `State` default written as a `Static` envelope seeds the value
+// it wraps where the slot can read that value, and nothing otherwise, at every
+// position, the options slot and `Switch.on` included; the envelope object is
+// never a seed (WIRE_FORMAT §24.9, ruled 2026-12-03). At the options slot the
+// wrapped list is read as the same list written bare is, so a bare-string row is
+// the option object.
+func TestStaticEnvelopeDefaultSeedsTheValueItWraps(t *testing.T) {
+	text := `{"id":"t","kind":{"$type":"Form","fields":[{"id":"f","kind":{"$type":"Text","value":{"$type":"State","defaultValue":"@D@","key":"k"}},"label":"F"}],"onSubmit":{"$type":"Chain","ops":[]},"submitLabel":"Go"}}`
+	options := `{"id":"s","kind":{"$type":"Select","label":"L","source":{"$type":"State","defaultValue":"@D@","key":"k"},"value":{"$type":"State","key":"v"}}}`
+	switchOn := `{"id":"w","kind":{"$type":"Switch","cases":[{"child":{"id":"a","kind":{"$type":"Markdown","text":"A"}},"match":"a"}],"default":{"id":"b","kind":{"$type":"Markdown","text":"B"}},"on":{"$type":"State","defaultValue":"@D@","key":"k"}}}`
+	env := func(v string) string { return `{"$type":"Static","value":` + v + `}` }
+	cases := []struct {
+		position, template, wrapped, seed string
+	}{
+		{"Text", text, `"x"`, `"x"`},
+		{"Text", text, `5`, ``},
+		{"Text", text, `{"a":"x"}`, ``},
+		{"Text", text, `[1,2]`, ``},
+		{"options", options, `[{"label":"A","value":"a"}]`, `[{"label":"A","value":"a"}]`},
+		{"options", options, `["a","b"]`, `[{"label":"a","value":"a"},{"label":"b","value":"b"}]`},
+		{"options", options, `"x"`, ``},
+		{"options", options, `5`, ``},
+		{"options", options, `true`, ``},
+		{"options", options, `{"a":"x"}`, ``},
+		{"Switch.on", switchOn, `"a"`, `"a"`},
+		{"Switch.on", switchOn, `{"a":"x"}`, ``},
+		{"Switch.on", switchOn, `["a"]`, ``},
+	}
+	for _, c := range cases {
+		seeds := CollectStateSeeds(seedDoc(t, c.template, env(c.wrapped)))
+		if c.seed == "" {
+			if len(seeds) != 0 {
+				t.Errorf("%s: %s seeded %v, want nothing", c.position, env(c.wrapped), seeds)
+			}
+			continue
+		}
+		got, ok := seeds["k"]
+		if !ok || len(seeds) != 1 {
+			t.Errorf("%s: %s seeded %v, want k only", c.position, env(c.wrapped), seeds)
+			continue
+		}
+		if s, err := wire.EncodeValue(got); err != nil || s != c.seed {
+			t.Errorf("%s: %s seeded %s (%v), want %s", c.position, env(c.wrapped), s, err, c.seed)
+		}
+	}
+}

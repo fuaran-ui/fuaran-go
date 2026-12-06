@@ -223,10 +223,35 @@ func seedWalkState(obj wire.Obj, arg *idl.Type, seeds *map[string]wire.Value) {
 		seedWalkValue(declared, seeds)
 		return
 	}
-	if read, ok := readDefault(arg.Kind, declared); ok {
+	if read, ok := readSeed(*arg, declared); ok {
 		recordSeed(obj, read, seeds)
 		seedWalkTyped(read, *arg, seeds)
 	}
+}
+
+// readSeed reads a declared default at a typed slot: the scalar slots by
+// readDefault, and the options slot (a `Binding<SelectOption list>`) by the
+// decoder's own reader when the default is a `Static` envelope (§24.9, Phase
+// 2960). The decoder carries such a default as written, because its parser reads
+// a bare list there; the envelope seeds the list it wraps, in the typed form the
+// same list written bare decodes to, and nothing when the wrapped value is not an
+// option list. The envelope object itself is never a seed.
+func readSeed(slot idl.Type, v wire.Value) (wire.Value, bool) {
+	if isSelectOptionList(slot) {
+		if obj, ok := v.(wire.Obj); ok && obj.Tag == "Static" {
+			inner, has := obj.Fields["value"]
+			if !has {
+				return nil, false
+			}
+			read, err := wire.DecodeSelectOptions(inner)
+			return read, err == nil
+		}
+	}
+	return readDefault(slot.Kind, v)
+}
+
+func isSelectOptionList(t idl.Type) bool {
+	return t.Kind == idl.TList && t.Elem != nil && t.Elem.Kind == idl.TRecord && t.Elem.Name == "SelectOption"
 }
 
 // readDefault reads a declared default as the scalar a slot types it, by the

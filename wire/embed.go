@@ -114,6 +114,16 @@ func DecodeSkeletonRows(v Value) (Value, error) {
 	return readThrough(decodeSkeletonRows, v)
 }
 
+// DecodeSelectOptions reads v as the `Static` payload of a `Binding<SelectOption
+// list>` slot (the options slot): an array whose rows are option objects or the
+// bare-string shorthand, in the decoder's typed form (§5). Anything else is
+// WRONG_TYPE. The seeding pass reads a `Static`-enveloped default there by it
+// (§24.9, Phase 2960), so the wrapped list seeds what the same list written bare
+// does.
+func DecodeSelectOptions(v Value) (Value, error) {
+	return readThrough(selectOptionsStatic, v)
+}
+
 // UnwrapStatic is unwrapStaticAny over a decoded Value: a Static envelope
 // around a value reads as that value at a plain-scalar slot (§3.6), so a write
 // path reading a bool, string or float member admits the envelope exactly where
