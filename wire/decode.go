@@ -1285,9 +1285,9 @@ func decodeBindingTyped(w *walkState, raw any, path string, parse staticParser, 
 			}
 			s.set("format", format)
 		}
-		if raw, ok := s.has("locale"); ok {
-			s.set("locale", fromJSON(raw))
-		}
+		// `locale` is not read here: the table decodes it by its declared type,
+		// a required `LocaleSource` (Ambient, or Explicit with a string tag), so
+		// any other value is refused as the other hosts refuse it (Phase 2961).
 		if raw, ok := s.has("source"); ok {
 			s.set("source", decodeBindingWith(w, raw, path+".source", floatStatic))
 		}
