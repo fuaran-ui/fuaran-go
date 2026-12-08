@@ -33,6 +33,9 @@ var notApplicable = map[string]string{
 	"extra-attributes": "The ExtraAttributes seam does not exist on a decoded tree in this host — " +
 		"the wire format omits the field, and every attribute name this renderer emits is " +
 		"renderer-controlled. There is no untrusted attribute key to gate.",
+	"theme-css": "This host has no theme-to-CSS projection: its theme module decodes, validates and " +
+		"encodes a theme manifest and projects one FROM a stylesheet, and no code path writes a " +
+		"theme token into a <style> element, so the seam this group gates does not exist here.",
 }
 
 type sanitizationCase struct {
