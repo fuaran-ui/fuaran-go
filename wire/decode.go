@@ -2706,6 +2706,219 @@ func decodeShapeArray(w *walkState, raw any, path string) Value {
 	return out
 }
 
+// hostReservedStateKeyPrefix is the host-owned state-key namespace refused by
+// wire decoders and pre-emit validators across all hosts.
+const hostReservedStateKeyPrefix = "host."
+
+func numericFloat(v Value) (float64, bool) {
+	switch t := v.(type) {
+	case Int:
+		return float64(t), true
+	case Float:
+		return float64(t), true
+	}
+	return 0, false
+}
+
+func decodeFiniteManipulationNumber(w *walkState, raw any, path string) Value {
+	v := expectNumber(w, raw, path)
+	f, _ := numericFloat(v)
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		failExpecting(
+			CodeWrongType,
+			path,
+			"expected a finite JSON number at "+path+" (NaN and Infinity are not valid manipulation parameters)",
+			"a finite JSON number",
+		)
+	}
+	return v
+}
+
+// decodeDrawingAxisBinding decodes a DrawingAxisBinding record (Phase 3076,
+// WIRE_FORMAT.md §3.6.40) and enforces R2 (stateKey non-empty, not under
+// "host."), R3 (finite parameters), R4 (ordered bounds and initial inside
+// declared bounds), R5 (strictly positive zoom bounds and effective [0.25, 4.0]
+// ordering), and R6 (non-zero sensitivity, strictly positive step).
+func decodeDrawingAxisBinding(isZoom bool) fieldDecoder {
+	return func(w *walkState, raw any, path string) Value {
+		obj := expectObject(raw, path)
+		s := newRecordSpec(w, obj, path, &idl.RecordDrawingAxisBinding)
+
+		s.field("stateKey", func(w *walkState, raw any, p string) Value {
+			key := expectString(raw, p)
+			if strings.TrimSpace(key) == "" {
+				failExpecting(
+					CodeWrongType,
+					p,
+					"manipulation stateKey must be non-empty at "+p,
+					"a non-empty stateKey string",
+				)
+			}
+			if strings.HasPrefix(key, hostReservedStateKeyPrefix) {
+				failExpecting(
+					CodeWrongType,
+					p,
+					"manipulation stateKey must not start with 'host.' at "+p,
+					"a stateKey outside the host-reserved 'host.' prefix",
+				)
+			}
+			return Str(key)
+		})
+		s.field("initial", decodeFiniteManipulationNumber)
+		s.field("min", decodeFiniteManipulationNumber)
+		s.field("max", decodeFiniteManipulationNumber)
+		s.field("sensitivity", func(w *walkState, raw any, p string) Value {
+			v := decodeFiniteManipulationNumber(w, raw, p)
+			if f, _ := numericFloat(v); f == 0 {
+				failExpecting(
+					CodeWrongType,
+					p,
+					"manipulation sensitivity must be non-zero at "+p,
+					"a finite non-zero sensitivity factor",
+				)
+			}
+			return v
+		})
+		s.field("step", func(w *walkState, raw any, p string) Value {
+			v := decodeFiniteManipulationNumber(w, raw, p)
+			if f, _ := numericFloat(v); f <= 0 {
+				failExpecting(
+					CodeWrongType,
+					p,
+					"manipulation step must be strictly positive at "+p,
+					"a finite strictly-positive step (> 0)",
+				)
+			}
+			return v
+		})
+
+		res := s.build("")
+		minV, hasMin := res.Fields["min"]
+		maxV, hasMax := res.Fields["max"]
+		initV, hasInit := res.Fields["initial"]
+		minF, _ := numericFloat(minV)
+		maxF, _ := numericFloat(maxV)
+		initF, _ := numericFloat(initV)
+
+		if isZoom {
+			if hasMin && minF <= 0 {
+				failExpecting(
+					CodeWrongType,
+					path+".min",
+					"zoom min must be strictly positive at "+path+".min",
+					"a strictly-positive zoom minimum (> 0)",
+				)
+			}
+			if hasMax && maxF <= 0 {
+				failExpecting(
+					CodeWrongType,
+					path+".max",
+					"zoom max must be strictly positive at "+path+".max",
+					"a strictly-positive zoom maximum (> 0)",
+				)
+			}
+			effMin := 0.25
+			if hasMin {
+				effMin = minF
+			}
+			effMax := 4.0
+			if hasMax {
+				effMax = maxF
+			}
+			if effMin > effMax {
+				failExpecting(
+					CodeWrongType,
+					path,
+					fmt.Sprintf("effective zoom bounds [%g, %g] have min > max at %s", effMin, effMax, path),
+					"ordered effective zoom bounds (min <= max; defaults are [0.25, 4.0])",
+				)
+			}
+			if hasInit && (initF < effMin || initF > effMax) {
+				failExpecting(
+					CodeWrongType,
+					path+".initial",
+					fmt.Sprintf("zoom initial %g lies outside effective bounds [%g, %g] at %s.initial", initF, effMin, effMax, path),
+					"a zoom initial value inside effective bounds",
+				)
+			}
+		} else {
+			if hasMin && hasMax && minF > maxF {
+				failExpecting(
+					CodeWrongType,
+					path,
+					fmt.Sprintf("manipulation bounds [%g, %g] have min > max at %s", minF, maxF, path),
+					"ordered bounds (min <= max)",
+				)
+			}
+			if hasInit {
+				if (hasMin && initF < minF) || (hasMax && initF > maxF) {
+					failExpecting(
+						CodeWrongType,
+						path+".initial",
+						fmt.Sprintf("manipulation initial %g lies outside declared bounds at %s.initial", initF, path),
+						"an initial value within declared [min, max] bounds",
+					)
+				}
+			}
+		}
+		return res
+	}
+}
+
+var manipulationChannelSpecs = [...]struct {
+	name   string
+	isZoom bool
+}{
+	{"x", false},
+	{"y", false},
+	{"panX", false},
+	{"panY", false},
+	{"zoom", true},
+}
+
+// decodeDrawingManipulation decodes a DrawingManipulation record (Phase 3076,
+// WIRE_FORMAT.md §3.6.40), omitting `reset` when false via the IDL table and
+// enforcing R1 (at least one channel declared) and R10 (distinct stateKeys
+// across declared channels).
+func decodeDrawingManipulation(w *walkState, raw any, path string) Value {
+	obj := expectObject(raw, path)
+	s := newRecordSpec(w, obj, path, &idl.RecordDrawingManipulation)
+	for _, ch := range manipulationChannelSpecs {
+		s.field(ch.name, decodeDrawingAxisBinding(ch.isZoom))
+	}
+	s.field("reset", decodeBool)
+	res := s.build("")
+
+	declared := 0
+	seenKeys := make(map[string]string, len(manipulationChannelSpecs))
+	for _, ch := range manipulationChannelSpecs {
+		axis, ok := res.Fields[ch.name].(Obj)
+		if !ok {
+			continue
+		}
+		declared++
+		key := string(axis.Fields["stateKey"].(Str))
+		if first, dup := seenKeys[key]; dup {
+			failExpecting(
+				CodeWrongType,
+				path+"."+ch.name+".stateKey",
+				fmt.Sprintf("duplicate manipulation stateKey '%s' at %s.%s.stateKey (already bound by '%s')", key, path, ch.name, first),
+				"a unique stateKey across manipulation channels",
+			)
+		}
+		seenKeys[key] = ch.name
+	}
+	if declared == 0 {
+		failExpecting(
+			CodeWrongType,
+			path,
+			"manipulation declares no channels at "+path+" — at least one of x, y, panX, panY, or zoom is required",
+			"at least one manipulation channel ('x', 'y', 'panX', 'panY', or 'zoom')",
+		)
+	}
+	return res
+}
+
 // ── Form fields (0.2.0 filters unification + 0.2.1 symmetric auto-bind) ─────
 
 // controlAutoBind is the auto-bind context for a control's `value` slot: a
@@ -4140,12 +4353,14 @@ func (handArms) armMath(w *walkState, obj map[string]any, path string) Obj {
 	return s.build("Math")
 }
 
-// Phases 524 / 642 — geometry static; the closed Shape / CurveCommand
+// Phases 524 / 642 / 3076 — geometry static; the closed Shape / CurveCommand
 // DUs default-deny an unknown discriminator; DrawStyle carries the
-// bindings + the optional markId.
+// bindings + the optional markId; optional manipulation declares 2D drag/pan/zoom
+// channels bound to numeric state keys (strictly omitted when absent).
 func (handArms) armDrawing(w *walkState, obj map[string]any, path string) Obj {
 	s := newKindSpec(w, obj, path, &idl.KindDrawing)
 	s.field("description", decodeTextSource)
+	s.field("manipulation", decodeDrawingManipulation)
 	s.field("shapes", decodeShapeArray)
 	s.field("style", decodeDrawStyle)
 	s.field("title", decodeTextSource)

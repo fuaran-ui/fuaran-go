@@ -686,6 +686,61 @@ func TestReferenceCSSByteParity(t *testing.T) {
 	t.Logf("reference-CSS byte parity EXECUTED against %s (%d bytes)", canonical, len(raw))
 }
 
+// TestDrawingManipulationDegradesInertSSR verifies the Phase 3076 static/SSR
+// degradation contract: a Drawing with `manipulation` renders byte-identically
+// to the same Drawing without `manipulation`, with zero fake focus/role
+// affordances and zero `data-*` state-key disclosure.
+func TestDrawingManipulationDegradesInertSSR(t *testing.T) {
+	corpus, _ := loadCorpus(t)
+	for _, rel := range []string{
+		"nodes/drawing-manipulation.json",
+		"nodes/drawing-manipulation-minimal.json",
+	} {
+		t.Run(rel, func(t *testing.T) {
+			node, err := wire.DecodeNode(readFixture(t, corpus, rel))
+			if err != nil {
+				t.Fatalf("decode %s: %v", rel, err)
+			}
+			plainFields := make(map[string]wire.Value, len(node.Kind.Fields))
+			for k, v := range node.Kind.Fields {
+				if k != "manipulation" {
+					plainFields[k] = v
+				}
+			}
+			plain := wire.Node{
+				ID:     node.ID,
+				Kind:   wire.Obj{Tag: node.Kind.Tag, Fields: plainFields},
+				Extras: node.Extras,
+			}
+
+			withManip := renderHTML(t, node, renderer.BindingSources{})
+			withoutManip := renderHTML(t, plain, renderer.BindingSources{})
+			if withManip != withoutManip {
+				t.Errorf("interactive Drawing SSR output diverged from inert Drawing: %s", firstDiff(withManip, withoutManip))
+			}
+			if !strings.Contains(withManip, `<svg class="fuaran-drawing" role="img"`) {
+				t.Errorf("expected canonical static SVG wrapper, got:\n%s", withManip)
+			}
+			for _, forbidden := range []string{
+				"tabindex",
+				`role="group"`,
+				`role="slider"`,
+				"fuaran-drawing-interactive",
+				"fuaran-drawing-surface",
+				"canvas.x",
+				"canvas.y",
+				"canvas.panX",
+				"canvas.panY",
+				"canvas.zoom",
+			} {
+				if strings.Contains(withManip, forbidden) {
+					t.Errorf("inert SSR output must not contain %q:\n%s", forbidden, withManip)
+				}
+			}
+		})
+	}
+}
+
 // ── Test helpers for the Phase 1667 error return ────────────────────────────
 //
 // renderer.RenderHTML / RenderHTMLWithEgress answer (string, error) since Phase

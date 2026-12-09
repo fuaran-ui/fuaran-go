@@ -10,6 +10,7 @@ package validator
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -141,6 +142,8 @@ func walk(node wire.Node, path string, findings *[]Finding, seen map[string]bool
 		checkSwitch(node.Kind, kindPath, findings)
 	case "Progress":
 		checkProgressFraction(node.Kind, kindPath, findings)
+	case "Drawing":
+		checkDrawingManipulation(node.ID, node.Kind, kindPath, findings)
 	}
 
 	checkInertControl(node, node.Kind, kindPath, findings)
@@ -686,4 +689,265 @@ func isMultiSelect(kind wire.Obj) bool {
 	}
 	multiple, ok := kind.Fields["multiple"].(wire.Bool)
 	return ok && bool(multiple)
+}
+
+// ── FUARAN184–FUARAN189 — DrawingSpec.Manipulation pre-emit invariants (Phase 3076) ──
+
+func wireFiniteFloat(v wire.Value) (float64, bool) {
+	switch t := v.(type) {
+	case wire.Int:
+		return float64(t), true
+	case wire.Float:
+		f := float64(t)
+		return f, !math.IsNaN(f) && !math.IsInf(f, 0)
+	}
+	return 0, false
+}
+
+func optAxisFloat(fields map[string]wire.Value, name string) (present bool, val float64, finite bool) {
+	raw, ok := fields[name]
+	if !ok {
+		return false, 0, true
+	}
+	if _, isNull := raw.(wire.Null); isNull {
+		return false, 0, true
+	}
+	f, fin := wireFiniteFloat(raw)
+	return true, f, fin
+}
+
+// checkDrawingManipulation enforces the six Phase 3076 pre-emit Error rules
+// (FUARAN184–FUARAN189) on a constructed Drawing carrying a manipulation slot.
+func checkDrawingManipulation(nodeID string, kind wire.Obj, path string, findings *[]Finding) {
+	rawManip, ok := kind.Fields["manipulation"]
+	if !ok {
+		return
+	}
+	if _, isNull := rawManip.(wire.Null); isNull {
+		return
+	}
+	manip, ok := rawManip.(wire.Obj)
+	if !ok {
+		return
+	}
+
+	// FUARAN189: degenerate viewBox with manipulation present (coordinate inversion
+	// would divide by zero or produce non-finite coordinates).
+	vb, vbOK := kind.Fields["viewBox"].(wire.Obj)
+	_, minXOK := wireFiniteFloat(vb.Fields["minX"])
+	_, minYOK := wireFiniteFloat(vb.Fields["minY"])
+	w, wOK := wireFiniteFloat(vb.Fields["width"])
+	h, hOK := wireFiniteFloat(vb.Fields["height"])
+	if !vbOK || !minXOK || !minYOK || !wOK || !hOK || w <= 0 || h <= 0 {
+		*findings = append(*findings, Finding{
+			Code: "FUARAN189", Path: path + ".viewBox",
+			Message: fmt.Sprintf(
+				"drawing '%s' declares manipulation on a degenerate viewBox (width and height must be finite and strictly positive)",
+				nodeID),
+			Severity: SeverityError,
+		})
+	}
+
+	channelNames := [...]string{"x", "y", "panX", "panY", "zoom"}
+	type declaredChannel struct {
+		name string
+		obj  wire.Obj
+	}
+	var declared []declaredChannel
+	for _, ch := range channelNames {
+		if raw, present := manip.Fields[ch]; present {
+			if axis, isObj := raw.(wire.Obj); isObj {
+				declared = append(declared, declaredChannel{name: ch, obj: axis})
+			}
+		}
+	}
+
+	// FUARAN184: manipulation present with all five channels absent.
+	if len(declared) == 0 {
+		*findings = append(*findings, Finding{
+			Code: "FUARAN184", Path: path + ".manipulation",
+			Message: fmt.Sprintf(
+				"drawing '%s' declares manipulation with no channels (at least one of x, y, panX, panY, or zoom is required)",
+				nodeID),
+			Severity: SeverityError,
+		})
+		return
+	}
+
+	seenKeys := make(map[string][]string, len(declared))
+	var seenOrder []string
+
+	for _, dc := range declared {
+		ch := dc.name
+		fields := dc.obj.Fields
+		chPath := path + ".manipulation." + ch
+
+		// FUARAN185: stateKey empty/whitespace or starts with "host.".
+		keyVal, keyOK := fields["stateKey"].(wire.Str)
+		key := string(keyVal)
+		switch {
+		case !keyOK || strings.TrimSpace(key) == "":
+			*findings = append(*findings, Finding{
+				Code: "FUARAN185", Path: chPath + ".stateKey",
+				Message: fmt.Sprintf(
+					"drawing '%s' manipulation channel '%s' has an empty stateKey",
+					nodeID, ch),
+				Severity: SeverityError,
+			})
+		case strings.HasPrefix(key, "host."):
+			*findings = append(*findings, Finding{
+				Code: "FUARAN185", Path: chPath + ".stateKey",
+				Message: fmt.Sprintf(
+					"drawing '%s' manipulation channel '%s' stateKey '%s' must not start with 'host.'",
+					nodeID, ch, key),
+				Severity: SeverityError,
+			})
+		default:
+			if _, exists := seenKeys[key]; !exists {
+				seenOrder = append(seenOrder, key)
+			}
+			seenKeys[key] = append(seenKeys[key], ch)
+		}
+
+		// FUARAN186: non-finite min/max/initial, inverted bounds, initial outside
+		// effective [min, max], or invalid zoom bounds.
+		minPresent, minVal, minFinite := optAxisFloat(fields, "min")
+		maxPresent, maxVal, maxFinite := optAxisFloat(fields, "max")
+		initPresent, initVal, initFinite := optAxisFloat(fields, "initial")
+
+		if minPresent && !minFinite {
+			*findings = append(*findings, Finding{
+				Code: "FUARAN186", Path: chPath + ".min",
+				Message:  fmt.Sprintf("drawing '%s' manipulation channel '%s' min must be a finite number", nodeID, ch),
+				Severity: SeverityError,
+			})
+		}
+		if maxPresent && !maxFinite {
+			*findings = append(*findings, Finding{
+				Code: "FUARAN186", Path: chPath + ".max",
+				Message:  fmt.Sprintf("drawing '%s' manipulation channel '%s' max must be a finite number", nodeID, ch),
+				Severity: SeverityError,
+			})
+		}
+		if initPresent && !initFinite {
+			*findings = append(*findings, Finding{
+				Code: "FUARAN186", Path: chPath + ".initial",
+				Message:  fmt.Sprintf("drawing '%s' manipulation channel '%s' initial must be a finite number", nodeID, ch),
+				Severity: SeverityError,
+			})
+		}
+
+		if ch == "zoom" {
+			minPosOK := true
+			if minPresent && minFinite && minVal <= 0 {
+				minPosOK = false
+				*findings = append(*findings, Finding{
+					Code: "FUARAN186", Path: chPath + ".min",
+					Message:  fmt.Sprintf("drawing '%s' manipulation channel 'zoom' min (%g) must be strictly positive", nodeID, minVal),
+					Severity: SeverityError,
+				})
+			}
+			maxPosOK := true
+			if maxPresent && maxFinite && maxVal <= 0 {
+				maxPosOK = false
+				*findings = append(*findings, Finding{
+					Code: "FUARAN186", Path: chPath + ".max",
+					Message:  fmt.Sprintf("drawing '%s' manipulation channel 'zoom' max (%g) must be strictly positive", nodeID, maxVal),
+					Severity: SeverityError,
+				})
+			}
+			if minFinite && maxFinite && minPosOK && maxPosOK {
+				effMin := 0.25
+				if minPresent {
+					effMin = minVal
+				}
+				effMax := 4.0
+				if maxPresent {
+					effMax = maxVal
+				}
+				if effMin > effMax {
+					*findings = append(*findings, Finding{
+						Code: "FUARAN186", Path: chPath,
+						Message:  fmt.Sprintf("drawing '%s' manipulation channel 'zoom' effective bounds [%g, %g] have min > max", nodeID, effMin, effMax),
+						Severity: SeverityError,
+					})
+				} else if initPresent && initFinite && (initVal < effMin || initVal > effMax) {
+					*findings = append(*findings, Finding{
+						Code: "FUARAN186", Path: chPath + ".initial",
+						Message:  fmt.Sprintf("drawing '%s' manipulation channel 'zoom' initial (%g) lies outside effective bounds [%g, %g]", nodeID, initVal, effMin, effMax),
+						Severity: SeverityError,
+					})
+				}
+			}
+		} else {
+			orderOK := true
+			if minPresent && maxPresent && minFinite && maxFinite && minVal > maxVal {
+				orderOK = false
+				*findings = append(*findings, Finding{
+					Code: "FUARAN186", Path: chPath,
+					Message:  fmt.Sprintf("drawing '%s' manipulation channel '%s' min (%g) is greater than max (%g)", nodeID, ch, minVal, maxVal),
+					Severity: SeverityError,
+				})
+			}
+			if orderOK && initPresent && initFinite {
+				belowMin := minPresent && minFinite && initVal < minVal
+				aboveMax := maxPresent && maxFinite && initVal > maxVal
+				if belowMin || aboveMax {
+					*findings = append(*findings, Finding{
+						Code: "FUARAN186", Path: chPath + ".initial",
+						Message:  fmt.Sprintf("drawing '%s' manipulation channel '%s' initial (%g) lies outside declared bounds", nodeID, ch, initVal),
+						Severity: SeverityError,
+					})
+				}
+			}
+		}
+
+		// FUARAN187: non-finite or zero sensitivity, or non-finite or non-positive step.
+		sensPresent, sensVal, sensFinite := optAxisFloat(fields, "sensitivity")
+		if sensPresent {
+			if !sensFinite {
+				*findings = append(*findings, Finding{
+					Code: "FUARAN187", Path: chPath + ".sensitivity",
+					Message:  fmt.Sprintf("drawing '%s' manipulation channel '%s' sensitivity must be a finite non-zero number", nodeID, ch),
+					Severity: SeverityError,
+				})
+			} else if sensVal == 0 {
+				*findings = append(*findings, Finding{
+					Code: "FUARAN187", Path: chPath + ".sensitivity",
+					Message:  fmt.Sprintf("drawing '%s' manipulation channel '%s' sensitivity must be non-zero", nodeID, ch),
+					Severity: SeverityError,
+				})
+			}
+		}
+		stepPresent, stepVal, stepFinite := optAxisFloat(fields, "step")
+		if stepPresent {
+			if !stepFinite {
+				*findings = append(*findings, Finding{
+					Code: "FUARAN187", Path: chPath + ".step",
+					Message:  fmt.Sprintf("drawing '%s' manipulation channel '%s' step must be a finite strictly positive number", nodeID, ch),
+					Severity: SeverityError,
+				})
+			} else if stepVal <= 0 {
+				*findings = append(*findings, Finding{
+					Code: "FUARAN187", Path: chPath + ".step",
+					Message:  fmt.Sprintf("drawing '%s' manipulation channel '%s' step (%g) must be strictly positive", nodeID, ch, stepVal),
+					Severity: SeverityError,
+				})
+			}
+		}
+	}
+
+	// FUARAN188: duplicate stateKey across manipulation channels.
+	for _, key := range seenOrder {
+		channels := seenKeys[key]
+		if len(channels) > 1 {
+			*findings = append(*findings, Finding{
+				Code: "FUARAN188", Path: path + ".manipulation." + channels[1] + ".stateKey",
+				Message: fmt.Sprintf(
+					"drawing '%s' manipulation binds duplicate stateKey '%s' across channels %s",
+					nodeID, key, strings.Join(channels, ", ")),
+				Severity: SeverityError,
+			})
+		}
+	}
 }

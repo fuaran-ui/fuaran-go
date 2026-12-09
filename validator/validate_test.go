@@ -1,6 +1,7 @@
 package validator
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -610,5 +611,215 @@ func TestFilterEdgeShapes(t *testing.T) {
 		`"state":{"onEmpty":` + metric("empty", `{"$type":"Query","dependsOn":["genre"],"name":"q"}`) + `}}`
 	if got := dangling(ValidateNode(mustDecode(t, stated))); strings.Join(got, ",") != "empty→genre" {
 		t.Errorf("state branch: got %v; want [empty→genre]", got)
+	}
+}
+
+func makeDrawingNode(vb wire.Obj, manip wire.Value) wire.Node {
+	fields := map[string]wire.Value{
+		"shapes":  wire.Arr{},
+		"style":   wire.Obj{Fields: map[string]wire.Value{}},
+		"viewBox": vb,
+	}
+	if manip != nil {
+		fields["manipulation"] = manip
+	}
+	return wire.Node{
+		ID:   "draw-1",
+		Kind: wire.Obj{Tag: "Drawing", Fields: fields},
+	}
+}
+
+func validViewBox() wire.Obj {
+	return wire.Obj{Fields: map[string]wire.Value{
+		"height": wire.Int(100),
+		"minX":   wire.Int(0),
+		"minY":   wire.Int(0),
+		"width":  wire.Int(100),
+	}}
+}
+
+func hasCode(findings []Finding, code string) bool {
+	for _, f := range findings {
+		if f.Code == code && f.Severity == SeverityError {
+			return true
+		}
+	}
+	return false
+}
+
+func TestDrawingManipulationValidation(t *testing.T) {
+	t.Run("valid manipulation produces zero findings", func(t *testing.T) {
+		node := makeDrawingNode(validViewBox(), wire.Obj{Fields: map[string]wire.Value{
+			"x": wire.Obj{Fields: map[string]wire.Value{
+				"stateKey":    wire.Str("canvas.x"),
+				"initial":     wire.Float(0),
+				"min":         wire.Float(-10),
+				"max":         wire.Float(10),
+				"sensitivity": wire.Float(-0.05),
+				"step":        wire.Float(0.1),
+			}},
+			"zoom": wire.Obj{Fields: map[string]wire.Value{
+				"stateKey": wire.Str("canvas.zoom"),
+				"min":      wire.Float(0.5),
+				"max":      wire.Float(3.0),
+				"initial":  wire.Float(1.0),
+			}},
+			"reset": wire.Bool(true),
+		}})
+		if got := ValidateNode(node); len(got) != 0 {
+			t.Errorf("expected 0 findings for valid manipulation, got %v", got)
+		}
+	})
+
+	t.Run("degenerate viewBox without manipulation does not raise FUARAN189", func(t *testing.T) {
+		badVB := wire.Obj{Fields: map[string]wire.Value{
+			"height": wire.Int(0),
+			"minX":   wire.Int(0),
+			"minY":   wire.Int(0),
+			"width":  wire.Int(0),
+		}}
+		node := makeDrawingNode(badVB, nil)
+		if got := ValidateNode(node); hasCode(got, "FUARAN189") {
+			t.Errorf("degenerate viewBox without manipulation must not raise FUARAN189, got %v", got)
+		}
+	})
+
+	cases := []struct {
+		name     string
+		vb       wire.Obj
+		manip    wire.Obj
+		wantCode string
+	}{
+		{
+			name:     "FUARAN184 empty manipulation with reset",
+			vb:       validViewBox(),
+			manip:    wire.Obj{Fields: map[string]wire.Value{"reset": wire.Bool(true)}},
+			wantCode: "FUARAN184",
+		},
+		{
+			name: "FUARAN185 whitespace stateKey",
+			vb:   validViewBox(),
+			manip: wire.Obj{Fields: map[string]wire.Value{
+				"x": wire.Obj{Fields: map[string]wire.Value{"stateKey": wire.Str("  ")}},
+			}},
+			wantCode: "FUARAN185",
+		},
+		{
+			name: "FUARAN185 host-reserved stateKey",
+			vb:   validViewBox(),
+			manip: wire.Obj{Fields: map[string]wire.Value{
+				"x": wire.Obj{Fields: map[string]wire.Value{"stateKey": wire.Str("host.pan")}},
+			}},
+			wantCode: "FUARAN185",
+		},
+		{
+			name: "FUARAN186 non-finite min",
+			vb:   validViewBox(),
+			manip: wire.Obj{Fields: map[string]wire.Value{
+				"x": wire.Obj{Fields: map[string]wire.Value{"stateKey": wire.Str("k"), "min": wire.Float(math.NaN())}},
+			}},
+			wantCode: "FUARAN186",
+		},
+		{
+			name: "FUARAN186 inverted bounds",
+			vb:   validViewBox(),
+			manip: wire.Obj{Fields: map[string]wire.Value{
+				"x": wire.Obj{Fields: map[string]wire.Value{"stateKey": wire.Str("k"), "min": wire.Int(10), "max": wire.Int(-10)}},
+			}},
+			wantCode: "FUARAN186",
+		},
+		{
+			name: "FUARAN186 initial outside bounds",
+			vb:   validViewBox(),
+			manip: wire.Obj{Fields: map[string]wire.Value{
+				"x": wire.Obj{Fields: map[string]wire.Value{"stateKey": wire.Str("k"), "min": wire.Int(-5), "max": wire.Int(5), "initial": wire.Int(10)}},
+			}},
+			wantCode: "FUARAN186",
+		},
+		{
+			name: "FUARAN186 zoom min non-positive",
+			vb:   validViewBox(),
+			manip: wire.Obj{Fields: map[string]wire.Value{
+				"zoom": wire.Obj{Fields: map[string]wire.Value{"stateKey": wire.Str("z"), "min": wire.Float(0)}},
+			}},
+			wantCode: "FUARAN186",
+		},
+		{
+			name: "FUARAN186 zoom effective inverted",
+			vb:   validViewBox(),
+			manip: wire.Obj{Fields: map[string]wire.Value{
+				"zoom": wire.Obj{Fields: map[string]wire.Value{"stateKey": wire.Str("z"), "max": wire.Float(0.1)}},
+			}},
+			wantCode: "FUARAN186",
+		},
+		{
+			name: "FUARAN187 zero sensitivity",
+			vb:   validViewBox(),
+			manip: wire.Obj{Fields: map[string]wire.Value{
+				"x": wire.Obj{Fields: map[string]wire.Value{"stateKey": wire.Str("k"), "sensitivity": wire.Float(0)}},
+			}},
+			wantCode: "FUARAN187",
+		},
+		{
+			name: "FUARAN187 non-positive step",
+			vb:   validViewBox(),
+			manip: wire.Obj{Fields: map[string]wire.Value{
+				"x": wire.Obj{Fields: map[string]wire.Value{"stateKey": wire.Str("k"), "step": wire.Float(0)}},
+			}},
+			wantCode: "FUARAN187",
+		},
+		{
+			name: "FUARAN187 non-finite sensitivity",
+			vb:   validViewBox(),
+			manip: wire.Obj{Fields: map[string]wire.Value{
+				"x": wire.Obj{Fields: map[string]wire.Value{"stateKey": wire.Str("k"), "sensitivity": wire.Float(math.Inf(1))}},
+			}},
+			wantCode: "FUARAN187",
+		},
+		{
+			name: "FUARAN188 duplicate stateKey",
+			vb:   validViewBox(),
+			manip: wire.Obj{Fields: map[string]wire.Value{
+				"x": wire.Obj{Fields: map[string]wire.Value{"stateKey": wire.Str("shared")}},
+				"y": wire.Obj{Fields: map[string]wire.Value{"stateKey": wire.Str("shared")}},
+			}},
+			wantCode: "FUARAN188",
+		},
+		{
+			name: "FUARAN189 degenerate viewBox zero width",
+			vb: wire.Obj{Fields: map[string]wire.Value{
+				"height": wire.Int(100),
+				"minX":   wire.Int(0),
+				"minY":   wire.Int(0),
+				"width":  wire.Int(0),
+			}},
+			manip: wire.Obj{Fields: map[string]wire.Value{
+				"x": wire.Obj{Fields: map[string]wire.Value{"stateKey": wire.Str("k")}},
+			}},
+			wantCode: "FUARAN189",
+		},
+		{
+			name: "FUARAN189 degenerate viewBox non-finite height",
+			vb: wire.Obj{Fields: map[string]wire.Value{
+				"height": wire.Float(math.NaN()),
+				"minX":   wire.Int(0),
+				"minY":   wire.Int(0),
+				"width":  wire.Int(100),
+			}},
+			manip: wire.Obj{Fields: map[string]wire.Value{
+				"x": wire.Obj{Fields: map[string]wire.Value{"stateKey": wire.Str("k")}},
+			}},
+			wantCode: "FUARAN189",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			node := makeDrawingNode(tc.vb, tc.manip)
+			got := ValidateNode(node)
+			if !hasCode(got, tc.wantCode) {
+				t.Errorf("expected Error %s, got %v", tc.wantCode, got)
+			}
+		})
 	}
 }

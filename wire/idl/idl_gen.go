@@ -3,7 +3,7 @@
 package idl
 
 // SourceSHA256 is the SHA-256 of the idl.json bytes this file was generated from.
-const SourceSHA256 = "85f110c35a5f4085ce7fcf602e704e6179c21a4e7302e43332229e0a379d1548"
+const SourceSHA256 = "c7418611785f4c0aa3a411c89934c1ad503c627178ffe7fb0777903005a0b35c"
 
 // SourceVersion is the idl.json format version.
 const SourceVersion = 1
@@ -107,6 +107,7 @@ var (
 	}}
 	KindDrawing = Kind{Tag: "Drawing", Category: "Display", Fields: []Field{
 		{Name: "description", Optionality: Optional, Type: Type{Kind: TUnion, Name: "TextSource"}},
+		{Name: "manipulation", Optionality: Optional, Type: Type{Kind: TRecord, Name: "DrawingManipulation"}},
 		{Name: "shapes", Optionality: Required, Type: Type{Kind: TList, Elem: &Type{Kind: TUnion, Name: "Shape"}}},
 		{Name: "style", Optionality: Required, Type: Type{Kind: TRecord, Name: "DrawStyle"}},
 		{Name: "title", Optionality: Optional, Type: Type{Kind: TUnion, Name: "TextSource"}},
@@ -1036,6 +1037,22 @@ var (
 		{Name: "textAnchor", Optionality: Optional, Type: Type{Kind: TEnum, Name: "TextAnchor"}},
 		{Name: "tip", Optionality: Optional, Type: Type{Kind: TUnion, Name: "TextSource"}},
 	}}
+	RecordDrawingAxisBinding = Record{Name: "DrawingAxisBinding", Fields: []Field{
+		{Name: "initial", Optionality: Optional, Type: Type{Kind: TFloat}},
+		{Name: "max", Optionality: Optional, Type: Type{Kind: TFloat}},
+		{Name: "min", Optionality: Optional, Type: Type{Kind: TFloat}},
+		{Name: "sensitivity", Optionality: Optional, Type: Type{Kind: TFloat}},
+		{Name: "stateKey", Optionality: Required, Type: Type{Kind: TStr}},
+		{Name: "step", Optionality: Optional, Type: Type{Kind: TFloat}},
+	}}
+	RecordDrawingManipulation = Record{Name: "DrawingManipulation", Fields: []Field{
+		{Name: "panX", Optionality: Optional, Type: Type{Kind: TRecord, Name: "DrawingAxisBinding"}},
+		{Name: "panY", Optionality: Optional, Type: Type{Kind: TRecord, Name: "DrawingAxisBinding"}},
+		{Name: "reset", Optionality: OmitDefault, Default: "false", Type: Type{Kind: TBool}},
+		{Name: "x", Optionality: Optional, Type: Type{Kind: TRecord, Name: "DrawingAxisBinding"}},
+		{Name: "y", Optionality: Optional, Type: Type{Kind: TRecord, Name: "DrawingAxisBinding"}},
+		{Name: "zoom", Optionality: Optional, Type: Type{Kind: TRecord, Name: "DrawingAxisBinding"}},
+	}}
 	RecordEffectClass = Record{Name: "EffectClass", Fields: []Field{
 		{Name: "determinism", Optionality: Required, Type: Type{Kind: TEnum, Name: "DeterminismSource"}},
 		{Name: "hostEffect", Optionality: Required, Type: Type{Kind: TEnum, Name: "HostEffect"}},
@@ -1253,7 +1270,7 @@ var Enums = []*Enum{&EnumBadgeVariant, &EnumBoxRole, &EnumButtonVariant, &EnumCa
 var Unions = []*Union{&UnionAction, &UnionBinding, &UnionBoxLayout, &UnionCallResultTarget, &UnionCellFormat, &UnionCellKindErased, &UnionChartAnnotation, &UnionChartAnnotationRange, &UnionChartAnnotationX, &UnionChartScale, &UnionColumnWidth, &UnionCurveCommand, &UnionFormFieldKind, &UnionFormat, &UnionFragmentArg, &UnionHoleDecl, &UnionHoleValueSpace, &UnionLocalFlushTrigger, &UnionLocaleSource, &UnionMediaKind, &UnionScalar, &UnionShape, &UnionTextSource}
 
 // Records is every record row, in idl.json order.
-var Records = []*Record{&RecordAccessibility, &RecordAffordance, &RecordAffordanceAlias, &RecordButtonGroupItem, &RecordChartInterval, &RecordChartSort, &RecordColumnErased, &RecordCompareRule, &RecordContentHash, &RecordDateTimeRangePair, &RecordDefaultSort, &RecordDrawPoint, &RecordDrawStyle, &RecordEffectClass, &RecordFieldRule, &RecordFilterSpec, &RecordFormField, &RecordGuestChannel, &RecordInvokeArg, &RecordMapMarker, &RecordMarkdownCitation, &RecordMetricComparison, &RecordRangePair, &RecordSelectOption, &RecordSelectOptionGroup, &RecordSemanticStyle, &RecordSrcSetEntry, &RecordStateBehaviour, &RecordStaticRows, &RecordStyleDelta, &RecordSwitchCase, &RecordTabHeader, &RecordTableCitation, &RecordTrackEntry, &RecordTransformParam, &RecordTreeItem, &RecordViewBox}
+var Records = []*Record{&RecordAccessibility, &RecordAffordance, &RecordAffordanceAlias, &RecordButtonGroupItem, &RecordChartInterval, &RecordChartSort, &RecordColumnErased, &RecordCompareRule, &RecordContentHash, &RecordDateTimeRangePair, &RecordDefaultSort, &RecordDrawPoint, &RecordDrawStyle, &RecordDrawingAxisBinding, &RecordDrawingManipulation, &RecordEffectClass, &RecordFieldRule, &RecordFilterSpec, &RecordFormField, &RecordGuestChannel, &RecordInvokeArg, &RecordMapMarker, &RecordMarkdownCitation, &RecordMetricComparison, &RecordRangePair, &RecordSelectOption, &RecordSelectOptionGroup, &RecordSemanticStyle, &RecordSrcSetEntry, &RecordStateBehaviour, &RecordStaticRows, &RecordStyleDelta, &RecordSwitchCase, &RecordTabHeader, &RecordTableCitation, &RecordTrackEntry, &RecordTransformParam, &RecordTreeItem, &RecordViewBox}
 
 // Ops is every TreeOp row, in idl.json order.
 var Ops = []*Op{&OpBatch, &OpEditNode, &OpInsertChild, &OpMoveNode, &OpPatchStyle, &OpRemoveNode, &OpReorderChildren, &OpReplaceBinding, &OpReplaceRoot, &OpUpdateAccessibility, &OpUpdateProp, &OpUpdateState, &OpUpdateStyle, &OpUpdateTooltip}
