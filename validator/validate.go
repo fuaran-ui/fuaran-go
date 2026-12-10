@@ -144,6 +144,7 @@ func walk(node wire.Node, path string, findings *[]Finding, seen map[string]bool
 		checkProgressFraction(node.Kind, kindPath, findings)
 	case "Drawing":
 		checkDrawingManipulation(node.ID, node.Kind, kindPath, findings)
+		checkDrawingHandles(node.ID, node.Kind, kindPath, findings)
 	}
 
 	checkInertControl(node, node.Kind, kindPath, findings)
@@ -946,6 +947,311 @@ func checkDrawingManipulation(nodeID string, kind wire.Obj, path string, finding
 				Message: fmt.Sprintf(
 					"drawing '%s' manipulation binds duplicate stateKey '%s' across channels %s",
 					nodeID, key, strings.Join(channels, ", ")),
+				Severity: SeverityError,
+			})
+		}
+	}
+}
+
+// ── FUARAN190–FUARAN198 — DrawingSpec.Handles pre-emit invariants (Phase 3077) ──
+
+const maxDrawingHandles = 64
+
+func optPresentField(fields map[string]wire.Value, name string) (wire.Value, bool) {
+	v, ok := fields[name]
+	if !ok {
+		return nil, false
+	}
+	if _, isNull := v.(wire.Null); isNull {
+		return nil, false
+	}
+	return v, true
+}
+
+// checkDrawingHandles enforces the nine Phase 3077 pre-emit Error rules
+// (FUARAN190–FUARAN198) on a constructed Drawing carrying a non-empty handles
+// list.
+func checkDrawingHandles(nodeID string, kind wire.Obj, path string, findings *[]Finding) {
+	rawHandles, ok := optPresentField(kind.Fields, "handles")
+	if !ok {
+		return
+	}
+	handles, ok := rawHandles.(wire.Arr)
+	if !ok || len(handles) == 0 {
+		return
+	}
+
+	// FUARAN198: degenerate viewBox with non-empty handles.
+	vb, vbOK := kind.Fields["viewBox"].(wire.Obj)
+	_, minXOK := wireFiniteFloat(vb.Fields["minX"])
+	_, minYOK := wireFiniteFloat(vb.Fields["minY"])
+	w, wOK := wireFiniteFloat(vb.Fields["width"])
+	h, hOK := wireFiniteFloat(vb.Fields["height"])
+	if !vbOK || !minXOK || !minYOK || !wOK || !hOK || w <= 0 || h <= 0 {
+		*findings = append(*findings, Finding{
+			Code: "FUARAN198", Path: path + ".viewBox",
+			Message: fmt.Sprintf(
+				"drawing '%s' declares handles on a degenerate viewBox (width and height must be finite and strictly positive)",
+				nodeID),
+			Severity: SeverityError,
+		})
+	}
+
+	// FUARAN190: handles list exceeds bounded ceiling (64).
+	if len(handles) > maxDrawingHandles {
+		*findings = append(*findings, Finding{
+			Code: "FUARAN190", Path: path + ".handles",
+			Message: fmt.Sprintf(
+				"drawing '%s' declares %d handles, exceeding the ceiling of %d",
+				nodeID, len(handles), maxDrawingHandles),
+			Severity: SeverityError,
+		})
+	}
+
+	// Collect valid manipulation stateKeys for cross-slot collision checks (FUARAN197).
+	manipKeys := make(map[string][]string)
+	if rawManip, hasManip := optPresentField(kind.Fields, "manipulation"); hasManip {
+		if manip, ok := rawManip.(wire.Obj); ok {
+			for _, ch := range [...]string{"x", "y", "panX", "panY", "zoom"} {
+				axis, ok := manip.Fields[ch].(wire.Obj)
+				if !ok {
+					continue
+				}
+				if kv, ok := axis.Fields["stateKey"].(wire.Str); ok {
+					k := string(kv)
+					if strings.TrimSpace(k) != "" && !strings.HasPrefix(k, "host.") {
+						manipKeys[k] = append(manipKeys[k], "manipulation."+ch)
+					}
+				}
+			}
+		}
+	}
+
+	seenIDs := make(map[string]bool, len(handles))
+	handleSeenKeys := make(map[string][]string, len(handles)*2)
+	var handleKeyOrder []string
+
+	recordHandleKey := func(idx int, handleID, axisField, hPath string, raw wire.Value) {
+		kv, ok := raw.(wire.Str)
+		k := string(kv)
+		switch {
+		case !ok || strings.TrimSpace(k) == "":
+			*findings = append(*findings, Finding{
+				Code: "FUARAN194", Path: hPath + "." + axisField,
+				Message: fmt.Sprintf(
+					"drawing '%s' handle[%d] ('%s') %s must be non-empty",
+					nodeID, idx, handleID, axisField),
+				Severity: SeverityError,
+			})
+		case strings.HasPrefix(k, "host."):
+			*findings = append(*findings, Finding{
+				Code: "FUARAN194", Path: hPath + "." + axisField,
+				Message: fmt.Sprintf(
+					"drawing '%s' handle[%d] ('%s') %s '%s' must not start with 'host.'",
+					nodeID, idx, handleID, axisField, k),
+				Severity: SeverityError,
+			})
+		default:
+			owner := fmt.Sprintf("handles[%d].%s", idx, axisField)
+			if _, exists := handleSeenKeys[k]; !exists {
+				handleKeyOrder = append(handleKeyOrder, k)
+			}
+			handleSeenKeys[k] = append(handleSeenKeys[k], owner)
+		}
+	}
+
+	checkAxisBounds := func(idx int, handleID, hPath, axisName, boundsName string, fields map[string]wire.Value) {
+		coordPresent, coordVal, coordFinite := optAxisFloat(fields, axisName)
+		if coordPresent && !coordFinite {
+			*findings = append(*findings, Finding{
+				Code: "FUARAN195", Path: hPath + "." + axisName,
+				Message: fmt.Sprintf(
+					"drawing '%s' handle[%d] ('%s') %s must be a finite number",
+					nodeID, idx, handleID, axisName),
+				Severity: SeverityError,
+			})
+		}
+		rawBounds, hasBounds := optPresentField(fields, boundsName)
+		if !hasBounds {
+			return
+		}
+		bObj, ok := rawBounds.(wire.Obj)
+		if !ok {
+			*findings = append(*findings, Finding{
+				Code: "FUARAN195", Path: hPath + "." + boundsName,
+				Message: fmt.Sprintf(
+					"drawing '%s' handle[%d] ('%s') %s must be a valid RangePair object",
+					nodeID, idx, handleID, boundsName),
+				Severity: SeverityError,
+			})
+			return
+		}
+		minVal, minFinite := wireFiniteFloat(bObj.Fields["min"])
+		maxVal, maxFinite := wireFiniteFloat(bObj.Fields["max"])
+		if !minFinite || !maxFinite {
+			*findings = append(*findings, Finding{
+				Code: "FUARAN195", Path: hPath + "." + boundsName,
+				Message: fmt.Sprintf(
+					"drawing '%s' handle[%d] ('%s') %s min and max must be finite numbers",
+					nodeID, idx, handleID, boundsName),
+				Severity: SeverityError,
+			})
+		} else if minVal > maxVal {
+			*findings = append(*findings, Finding{
+				Code: "FUARAN195", Path: hPath + "." + boundsName,
+				Message: fmt.Sprintf(
+					"drawing '%s' handle[%d] ('%s') %s min (%g) is greater than max (%g)",
+					nodeID, idx, handleID, boundsName, minVal, maxVal),
+				Severity: SeverityError,
+			})
+		} else if coordPresent && coordFinite && (coordVal < minVal || coordVal > maxVal) {
+			*findings = append(*findings, Finding{
+				Code: "FUARAN195", Path: hPath + "." + axisName,
+				Message: fmt.Sprintf(
+					"drawing '%s' handle[%d] ('%s') %s (%g) lies outside %s [%g, %g]",
+					nodeID, idx, handleID, axisName, coordVal, boundsName, minVal, maxVal),
+				Severity: SeverityError,
+			})
+		}
+	}
+
+	for idx, item := range handles {
+		handle, ok := item.(wire.Obj)
+		if !ok {
+			continue
+		}
+		fields := handle.Fields
+		hPath := fmt.Sprintf("%s.handles[%d]", path, idx)
+
+		// FUARAN191: empty/whitespace or duplicate handle id.
+		idVal, idOK := fields["id"].(wire.Str)
+		handleID := string(idVal)
+		switch {
+		case !idOK || strings.TrimSpace(handleID) == "":
+			*findings = append(*findings, Finding{
+				Code: "FUARAN191", Path: hPath + ".id",
+				Message: fmt.Sprintf(
+					"drawing '%s' handle[%d] id must be non-empty",
+					nodeID, idx),
+				Severity: SeverityError,
+			})
+		case seenIDs[handleID]:
+			*findings = append(*findings, Finding{
+				Code: "FUARAN191", Path: hPath + ".id",
+				Message: fmt.Sprintf(
+					"drawing '%s' handle[%d] duplicates handle id '%s'",
+					nodeID, idx, handleID),
+				Severity: SeverityError,
+			})
+		default:
+			seenIDs[handleID] = true
+		}
+
+		// FUARAN192: empty/whitespace literal accessible label.
+		rawLabel, hasLabel := optPresentField(fields, "label")
+		if !hasLabel {
+			*findings = append(*findings, Finding{
+				Code: "FUARAN192", Path: hPath + ".label",
+				Message: fmt.Sprintf(
+					"drawing '%s' handle[%d] ('%s') label must be non-empty",
+					nodeID, idx, handleID),
+				Severity: SeverityError,
+			})
+		} else {
+			switch lv := rawLabel.(type) {
+			case wire.Str:
+				if strings.TrimSpace(string(lv)) == "" {
+					*findings = append(*findings, Finding{
+						Code: "FUARAN192", Path: hPath + ".label",
+						Message: fmt.Sprintf(
+							"drawing '%s' handle[%d] ('%s') literal label must be non-empty",
+							nodeID, idx, handleID),
+						Severity: SeverityError,
+					})
+				}
+			case wire.Obj:
+				if lv.Tag == "Literal" {
+					if tv, ok := lv.Fields["text"].(wire.Str); !ok || strings.TrimSpace(string(tv)) == "" {
+						*findings = append(*findings, Finding{
+							Code: "FUARAN192", Path: hPath + ".label",
+							Message: fmt.Sprintf(
+								"drawing '%s' handle[%d] ('%s') literal label must be non-empty",
+								nodeID, idx, handleID),
+							Severity: SeverityError,
+						})
+					}
+				}
+			}
+		}
+
+		// FUARAN193 & FUARAN194: bound axes and stateKey validity.
+		xKeyRaw, hasXKey := optPresentField(fields, "xStateKey")
+		yKeyRaw, hasYKey := optPresentField(fields, "yStateKey")
+		if !hasXKey && !hasYKey {
+			*findings = append(*findings, Finding{
+				Code: "FUARAN193", Path: hPath,
+				Message: fmt.Sprintf(
+					"drawing '%s' handle[%d] ('%s') declares neither xStateKey nor yStateKey",
+					nodeID, idx, handleID),
+				Severity: SeverityError,
+			})
+		}
+		if hasXKey {
+			recordHandleKey(idx, handleID, "xStateKey", hPath, xKeyRaw)
+		}
+		if hasYKey {
+			recordHandleKey(idx, handleID, "yStateKey", hPath, yKeyRaw)
+		}
+
+		// FUARAN195: coordinates and bounds.
+		checkAxisBounds(idx, handleID, hPath, "x", "xBounds", fields)
+		checkAxisBounds(idx, handleID, hPath, "y", "yBounds", fields)
+
+		// FUARAN196: step and hitRadius must be finite and strictly positive.
+		for _, param := range [...]string{"step", "hitRadius"} {
+			present, val, finite := optAxisFloat(fields, param)
+			if !present {
+				continue
+			}
+			if !finite {
+				*findings = append(*findings, Finding{
+					Code: "FUARAN196", Path: hPath + "." + param,
+					Message: fmt.Sprintf(
+						"drawing '%s' handle[%d] ('%s') %s must be a finite strictly positive number",
+						nodeID, idx, handleID, param),
+					Severity: SeverityError,
+				})
+			} else if val <= 0 {
+				*findings = append(*findings, Finding{
+					Code: "FUARAN196", Path: hPath + "." + param,
+					Message: fmt.Sprintf(
+						"drawing '%s' handle[%d] ('%s') %s (%g) must be strictly positive",
+						nodeID, idx, handleID, param, val),
+					Severity: SeverityError,
+				})
+			}
+		}
+	}
+
+	// FUARAN197: duplicate stateKey within handles (including xStateKey ==
+	// yStateKey) or colliding with Drawing.manipulation on the same Drawing.
+	for _, key := range handleKeyOrder {
+		hOwners := handleSeenKeys[key]
+		mOwners := manipKeys[key]
+		total := len(mOwners) + len(hOwners)
+		if total > 1 {
+			allOwners := make([]string, 0, total)
+			allOwners = append(allOwners, mOwners...)
+			allOwners = append(allOwners, hOwners...)
+			reportOwner := hOwners[0]
+			if len(mOwners) == 0 && len(hOwners) > 1 {
+				reportOwner = hOwners[1]
+			}
+			*findings = append(*findings, Finding{
+				Code: "FUARAN197", Path: path + "." + reportOwner,
+				Message: fmt.Sprintf(
+					"drawing '%s' binds duplicate stateKey '%s' across %s",
+					nodeID, key, strings.Join(allOwners, ", ")),
 				Severity: SeverityError,
 			})
 		}

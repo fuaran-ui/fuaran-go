@@ -336,10 +336,11 @@ func (r *renderer) rootAriaLabel(fields map[string]wire.Value) string {
 // drawing renders a Drawing kind as inline SVG (role="img" + optional title/desc,
 // plus the Phase 921 aria-label that gets the description ANNOUNCED).
 //
-// Phase 3076 inert SSR degradation: an optional `manipulation` slot is ignored
-// on this static/headless host, so markup is byte-identical to a non-interactive
-// Drawing — zero fake `tabindex` or interactive `role`, and zero `data-*`
-// disclosure of bound state keys.
+// Phases 3076 / 3077 inert SSR degradation: optional `manipulation` and
+// `handles` slots are ignored on this static/headless host, so markup is
+// byte-identical to a non-interactive Drawing — zero fake `tabindex` or
+// interactive `role` (including `role="slider"`), zero inert handle controls,
+// and zero `data-*` disclosure of bound state keys.
 func (r *renderer) drawing(fields map[string]wire.Value) string {
 	return element("div", nil, r.drawingSVG(fields))
 }

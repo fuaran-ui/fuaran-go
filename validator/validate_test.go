@@ -1,6 +1,7 @@
 package validator
 
 import (
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -816,6 +817,255 @@ func TestDrawingManipulationValidation(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			node := makeDrawingNode(tc.vb, tc.manip)
+			got := ValidateNode(node)
+			if !hasCode(got, tc.wantCode) {
+				t.Errorf("expected Error %s, got %v", tc.wantCode, got)
+			}
+		})
+	}
+}
+
+func makeDrawingHandlesNode(vb wire.Obj, manip wire.Value, handles wire.Value) wire.Node {
+	fields := map[string]wire.Value{
+		"shapes":  wire.Arr{},
+		"style":   wire.Obj{Fields: map[string]wire.Value{}},
+		"viewBox": vb,
+	}
+	if manip != nil {
+		fields["manipulation"] = manip
+	}
+	if handles != nil {
+		fields["handles"] = handles
+	}
+	return wire.Node{
+		ID:   "draw-handles-1",
+		Kind: wire.Obj{Tag: "Drawing", Fields: fields},
+	}
+}
+
+func TestDrawingHandlesValidation(t *testing.T) {
+	t.Run("valid 2D and 1D handles with disjoint manipulation produce zero findings", func(t *testing.T) {
+		node := makeDrawingHandlesNode(
+			validViewBox(),
+			wire.Obj{Fields: map[string]wire.Value{
+				"x": wire.Obj{Fields: map[string]wire.Value{"stateKey": wire.Str("canvas.x")}},
+			}},
+			wire.Arr{
+				wire.Obj{Fields: map[string]wire.Value{
+					"id":        wire.Str("pA"),
+					"label":     wire.Str("Point A"),
+					"xStateKey": wire.Str("pt.a.x"),
+					"yStateKey": wire.Str("pt.a.y"),
+					"x":         wire.Float(25),
+					"y":         wire.Float(40),
+					"xBounds":   wire.Obj{Fields: map[string]wire.Value{"min": wire.Float(0), "max": wire.Float(100)}},
+					"yBounds":   wire.Obj{Fields: map[string]wire.Value{"min": wire.Float(0), "max": wire.Float(100)}},
+					"step":      wire.Float(1),
+					"hitRadius": wire.Float(4.5),
+				}},
+				wire.Obj{Fields: map[string]wire.Value{
+					"id":        wire.Str("pB"),
+					"label":     wire.Obj{Tag: "Bound", Fields: map[string]wire.Value{"binding": wire.Obj{Tag: "State", Fields: map[string]wire.Value{"key": wire.Str("pt.b.label")}}}},
+					"xStateKey": wire.Str("pt.b.x"),
+				}},
+			},
+		)
+		if got := ValidateNode(node); len(got) != 0 {
+			t.Errorf("expected 0 findings for valid handles, got %v", got)
+		}
+	})
+
+	t.Run("degenerate viewBox with empty handles does not raise FUARAN198", func(t *testing.T) {
+		badVB := wire.Obj{Fields: map[string]wire.Value{
+			"height": wire.Int(0),
+			"minX":   wire.Int(0),
+			"minY":   wire.Int(0),
+			"width":  wire.Int(0),
+		}}
+		node := makeDrawingHandlesNode(badVB, nil, wire.Arr{})
+		if got := ValidateNode(node); hasCode(got, "FUARAN198") {
+			t.Errorf("degenerate viewBox with empty handles must not raise FUARAN198, got %v", got)
+		}
+	})
+
+	tooMany := make(wire.Arr, 65)
+	for i := 0; i < 65; i++ {
+		tooMany[i] = wire.Obj{Fields: map[string]wire.Value{
+			"id":        wire.Str(fmt.Sprintf("h%d", i)),
+			"label":     wire.Str(fmt.Sprintf("Handle %d", i)),
+			"xStateKey": wire.Str(fmt.Sprintf("h.%d.x", i)),
+		}}
+	}
+
+	cases := []struct {
+		name     string
+		vb       wire.Obj
+		manip    wire.Value
+		handles  wire.Arr
+		wantCode string
+	}{
+		{
+			name:     "FUARAN190 exceeds max handles",
+			vb:       validViewBox(),
+			handles:  tooMany,
+			wantCode: "FUARAN190",
+		},
+		{
+			name: "FUARAN191 whitespace handle id",
+			vb:   validViewBox(),
+			handles: wire.Arr{
+				wire.Obj{Fields: map[string]wire.Value{"id": wire.Str("   "), "label": wire.Str("A"), "xStateKey": wire.Str("pt.x")}},
+			},
+			wantCode: "FUARAN191",
+		},
+		{
+			name: "FUARAN191 duplicate handle id",
+			vb:   validViewBox(),
+			handles: wire.Arr{
+				wire.Obj{Fields: map[string]wire.Value{"id": wire.Str("pA"), "label": wire.Str("A"), "xStateKey": wire.Str("pt.a.x")}},
+				wire.Obj{Fields: map[string]wire.Value{"id": wire.Str("pA"), "label": wire.Str("B"), "xStateKey": wire.Str("pt.b.x")}},
+			},
+			wantCode: "FUARAN191",
+		},
+		{
+			name: "FUARAN192 whitespace literal label",
+			vb:   validViewBox(),
+			handles: wire.Arr{
+				wire.Obj{Fields: map[string]wire.Value{"id": wire.Str("pA"), "label": wire.Str("  "), "xStateKey": wire.Str("pt.a.x")}},
+			},
+			wantCode: "FUARAN192",
+		},
+		{
+			name: "FUARAN192 empty Literal envelope label",
+			vb:   validViewBox(),
+			handles: wire.Arr{
+				wire.Obj{Fields: map[string]wire.Value{
+					"id":        wire.Str("pA"),
+					"label":     wire.Obj{Tag: "Literal", Fields: map[string]wire.Value{"text": wire.Str("")}},
+					"xStateKey": wire.Str("pt.a.x"),
+				}},
+			},
+			wantCode: "FUARAN192",
+		},
+		{
+			name: "FUARAN193 no bound axis",
+			vb:   validViewBox(),
+			handles: wire.Arr{
+				wire.Obj{Fields: map[string]wire.Value{"id": wire.Str("pA"), "label": wire.Str("A"), "x": wire.Int(10)}},
+			},
+			wantCode: "FUARAN193",
+		},
+		{
+			name: "FUARAN194 whitespace xStateKey",
+			vb:   validViewBox(),
+			handles: wire.Arr{
+				wire.Obj{Fields: map[string]wire.Value{"id": wire.Str("pA"), "label": wire.Str("A"), "xStateKey": wire.Str("  ")}},
+			},
+			wantCode: "FUARAN194",
+		},
+		{
+			name: "FUARAN194 host-reserved yStateKey",
+			vb:   validViewBox(),
+			handles: wire.Arr{
+				wire.Obj{Fields: map[string]wire.Value{"id": wire.Str("pA"), "label": wire.Str("A"), "yStateKey": wire.Str("host.y")}},
+			},
+			wantCode: "FUARAN194",
+		},
+		{
+			name: "FUARAN195 non-finite x",
+			vb:   validViewBox(),
+			handles: wire.Arr{
+				wire.Obj{Fields: map[string]wire.Value{"id": wire.Str("pA"), "label": wire.Str("A"), "x": wire.Float(math.NaN()), "xStateKey": wire.Str("pt.a.x")}},
+			},
+			wantCode: "FUARAN195",
+		},
+		{
+			name: "FUARAN195 inverted xBounds",
+			vb:   validViewBox(),
+			handles: wire.Arr{
+				wire.Obj{Fields: map[string]wire.Value{
+					"id":        wire.Str("pA"),
+					"label":     wire.Str("A"),
+					"xBounds":   wire.Obj{Fields: map[string]wire.Value{"min": wire.Int(50), "max": wire.Int(10)}},
+					"xStateKey": wire.Str("pt.a.x"),
+				}},
+			},
+			wantCode: "FUARAN195",
+		},
+		{
+			name: "FUARAN195 coord outside bounds",
+			vb:   validViewBox(),
+			handles: wire.Arr{
+				wire.Obj{Fields: map[string]wire.Value{
+					"id":        wire.Str("pA"),
+					"label":     wire.Str("A"),
+					"y":         wire.Int(80),
+					"yBounds":   wire.Obj{Fields: map[string]wire.Value{"min": wire.Int(10), "max": wire.Int(50)}},
+					"yStateKey": wire.Str("pt.a.y"),
+				}},
+			},
+			wantCode: "FUARAN195",
+		},
+		{
+			name: "FUARAN196 non-positive step",
+			vb:   validViewBox(),
+			handles: wire.Arr{
+				wire.Obj{Fields: map[string]wire.Value{"id": wire.Str("pA"), "label": wire.Str("A"), "step": wire.Float(0), "xStateKey": wire.Str("pt.a.x")}},
+			},
+			wantCode: "FUARAN196",
+		},
+		{
+			name: "FUARAN196 non-finite hitRadius",
+			vb:   validViewBox(),
+			handles: wire.Arr{
+				wire.Obj{Fields: map[string]wire.Value{"id": wire.Str("pA"), "label": wire.Str("A"), "hitRadius": wire.Float(math.Inf(1)), "xStateKey": wire.Str("pt.a.x")}},
+			},
+			wantCode: "FUARAN196",
+		},
+		{
+			name: "FUARAN197 same-axis duplicate stateKey",
+			vb:   validViewBox(),
+			handles: wire.Arr{
+				wire.Obj{Fields: map[string]wire.Value{"id": wire.Str("pA"), "label": wire.Str("A"), "xStateKey": wire.Str("pt.shared"), "yStateKey": wire.Str("pt.shared")}},
+			},
+			wantCode: "FUARAN197",
+		},
+		{
+			name: "FUARAN197 duplicate stateKey across handles",
+			vb:   validViewBox(),
+			handles: wire.Arr{
+				wire.Obj{Fields: map[string]wire.Value{"id": wire.Str("pA"), "label": wire.Str("A"), "xStateKey": wire.Str("pt.shared")}},
+				wire.Obj{Fields: map[string]wire.Value{"id": wire.Str("pB"), "label": wire.Str("B"), "xStateKey": wire.Str("pt.shared")}},
+			},
+			wantCode: "FUARAN197",
+		},
+		{
+			name:  "FUARAN197 cross-slot collision with manipulation",
+			vb:    validViewBox(),
+			manip: wire.Obj{Fields: map[string]wire.Value{"x": wire.Obj{Fields: map[string]wire.Value{"stateKey": wire.Str("canvas.x")}}}},
+			handles: wire.Arr{
+				wire.Obj{Fields: map[string]wire.Value{"id": wire.Str("pA"), "label": wire.Str("A"), "xStateKey": wire.Str("canvas.x")}},
+			},
+			wantCode: "FUARAN197",
+		},
+		{
+			name: "FUARAN198 degenerate viewBox with non-empty handles",
+			vb: wire.Obj{Fields: map[string]wire.Value{
+				"height": wire.Int(100),
+				"minX":   wire.Int(0),
+				"minY":   wire.Int(0),
+				"width":  wire.Int(0),
+			}},
+			handles: wire.Arr{
+				wire.Obj{Fields: map[string]wire.Value{"id": wire.Str("pA"), "label": wire.Str("A"), "xStateKey": wire.Str("pt.a.x")}},
+			},
+			wantCode: "FUARAN198",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			node := makeDrawingHandlesNode(tc.vb, tc.manip, tc.handles)
 			got := ValidateNode(node)
 			if !hasCode(got, tc.wantCode) {
 				t.Errorf("expected Error %s, got %v", tc.wantCode, got)

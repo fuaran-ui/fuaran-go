@@ -741,6 +741,72 @@ func TestDrawingManipulationDegradesInertSSR(t *testing.T) {
 	}
 }
 
+// TestDrawingHandlesDegradesInertSSR pins the Phase 3077 static/SSR degradation
+// contract: a Drawing with `handles` (standalone or combined with
+// `manipulation`) renders byte-identically to the same Drawing with both
+// interactive slots stripped, with zero fake focus/role affordances, zero inert
+// handle controls, and zero `data-*` state-key disclosure.
+func TestDrawingHandlesDegradesInertSSR(t *testing.T) {
+	corpus, _ := loadCorpus(t)
+	for _, rel := range []string{
+		"nodes/drawing-handles.json",
+		"nodes/drawing-handles-1d.json",
+		"nodes/drawing-manipulation-and-handles.json",
+	} {
+		t.Run(rel, func(t *testing.T) {
+			node, err := wire.DecodeNode(readFixture(t, corpus, rel))
+			if err != nil {
+				t.Fatalf("decode %s: %v", rel, err)
+			}
+			plainFields := make(map[string]wire.Value, len(node.Kind.Fields))
+			for k, v := range node.Kind.Fields {
+				if k != "handles" && k != "manipulation" {
+					plainFields[k] = v
+				}
+			}
+			plain := wire.Node{
+				ID:     node.ID,
+				Kind:   wire.Obj{Tag: node.Kind.Tag, Fields: plainFields},
+				Extras: node.Extras,
+			}
+
+			withHandles := renderHTML(t, node, renderer.BindingSources{})
+			withoutHandles := renderHTML(t, plain, renderer.BindingSources{})
+			if withHandles != withoutHandles {
+				t.Errorf("interactive Drawing handles SSR output diverged from inert Drawing: %s", firstDiff(withHandles, withoutHandles))
+			}
+			if !strings.Contains(withHandles, `<svg class="fuaran-drawing" role="img"`) {
+				t.Errorf("expected canonical static SVG wrapper, got:\n%s", withHandles)
+			}
+			for _, forbidden := range []string{
+				"tabindex",
+				`role="group"`,
+				`role="slider"`,
+				"fuaran-drawing-interactive",
+				"fuaran-drawing-surface",
+				"fuaran-drawing-handles",
+				"fuaran-drawing-handle",
+				"data-fuaran-handle-id",
+				"pt.a.x",
+				"pt.a.y",
+				"pt.b.x",
+				"pt.b.y",
+				"guide.x",
+				"guide.y",
+				"focus.x",
+				"focus.y",
+				"canvas.x",
+				"canvas.y",
+				"canvas.zoom",
+			} {
+				if strings.Contains(withHandles, forbidden) {
+					t.Errorf("inert SSR output must not contain %q:\n%s", forbidden, withHandles)
+				}
+			}
+		})
+	}
+}
+
 // ── Test helpers for the Phase 1667 error return ────────────────────────────
 //
 // renderer.RenderHTML / RenderHTMLWithEgress answer (string, error) since Phase

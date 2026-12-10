@@ -2919,6 +2919,258 @@ func decodeDrawingManipulation(w *walkState, raw any, path string) Value {
 	return res
 }
 
+// maxDrawingHandles is the bounded ceiling on DrawingSpec.handles (Phase 3077,
+// WIRE_FORMAT.md §3.6.41, charter R9).
+const maxDrawingHandles = 64
+
+func decodeFiniteHandleNumber(w *walkState, raw any, path string) Value {
+	v := expectNumber(w, raw, path)
+	f, _ := numericFloat(v)
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		failExpecting(
+			CodeWrongType,
+			path,
+			"expected a finite JSON number at "+path+" (NaN and Infinity are not valid handle parameters)",
+			"a finite JSON number",
+		)
+	}
+	return v
+}
+
+func decodePositiveHandleNumber(name string) fieldDecoder {
+	return func(w *walkState, raw any, path string) Value {
+		v := decodeFiniteHandleNumber(w, raw, path)
+		if f, _ := numericFloat(v); f <= 0 {
+			failExpecting(
+				CodeWrongType,
+				path,
+				"handle "+name+" must be strictly positive at "+path,
+				"a finite strictly-positive "+name+" (> 0)",
+			)
+		}
+		return v
+	}
+}
+
+func decodeHandleStateKey(w *walkState, raw any, path string) Value {
+	key := expectString(raw, path)
+	if strings.TrimSpace(key) == "" {
+		failExpecting(
+			CodeWrongType,
+			path,
+			"handle stateKey must be non-empty at "+path,
+			"a non-empty stateKey string",
+		)
+	}
+	if strings.HasPrefix(key, hostReservedStateKeyPrefix) {
+		failExpecting(
+			CodeWrongType,
+			path,
+			"handle stateKey must not start with 'host.' at "+path,
+			"a stateKey outside the host-reserved 'host.' prefix",
+		)
+	}
+	return Str(key)
+}
+
+func decodeFiniteHandleBounds(w *walkState, raw any, path string) Value {
+	obj := expectObject(raw, path)
+	s := newRecordSpec(w, obj, path, &idl.RecordRangePair)
+	s.field("min", decodeFiniteHandleNumber)
+	s.field("max", decodeFiniteHandleNumber)
+	res := s.build("")
+	minF, _ := numericFloat(res.Fields["min"])
+	maxF, _ := numericFloat(res.Fields["max"])
+	if minF > maxF {
+		failExpecting(
+			CodeWrongType,
+			path,
+			fmt.Sprintf("handle bounds [%g, %g] have min > max at %s", minF, maxF, path),
+			"ordered bounds (min <= max)",
+		)
+	}
+	return res
+}
+
+// decodeDrawingHandle decodes a DrawingHandle record (Phase 3077,
+// WIRE_FORMAT.md §3.6.41) and enforces R3 (finite parameters/bounds),
+// R4 (ordered bounds and explicit x/y inside declared xBounds/yBounds),
+// R6 (strictly positive step and hitRadius), R7 (non-empty id), R8 (at least
+// one bound axis and valid stateKey), and R10 (xStateKey != yStateKey).
+func decodeDrawingHandle(w *walkState, raw any, path string) Obj {
+	obj := expectObject(raw, path)
+	s := newRecordSpec(w, obj, path, &idl.RecordDrawingHandle)
+	s.field("id", func(w *walkState, raw any, p string) Value {
+		id := expectString(raw, p)
+		if strings.TrimSpace(id) == "" {
+			failExpecting(
+				CodeWrongType,
+				p,
+				"handle id must be non-empty at "+p,
+				"a non-empty handle id string",
+			)
+		}
+		return Str(id)
+	})
+	s.field("label", decodeTextSource)
+	s.field("xStateKey", decodeHandleStateKey)
+	s.field("yStateKey", decodeHandleStateKey)
+	s.field("x", decodeFiniteHandleNumber)
+	s.field("y", decodeFiniteHandleNumber)
+	s.field("xBounds", decodeFiniteHandleBounds)
+	s.field("yBounds", decodeFiniteHandleBounds)
+	s.field("step", decodePositiveHandleNumber("step"))
+	s.field("hitRadius", decodePositiveHandleNumber("hitRadius"))
+	res := s.build("")
+
+	xKeyV, hasXKey := res.Fields["xStateKey"]
+	yKeyV, hasYKey := res.Fields["yStateKey"]
+	if !hasXKey && !hasYKey {
+		failExpecting(
+			CodeWrongType,
+			path,
+			"drawing handle declares neither xStateKey nor yStateKey at "+path,
+			"at least one bound axis ('xStateKey' or 'yStateKey')",
+		)
+	}
+	if hasXKey && hasYKey {
+		xk := string(xKeyV.(Str))
+		yk := string(yKeyV.(Str))
+		if xk == yk {
+			failExpecting(
+				CodeWrongType,
+				path+".yStateKey",
+				fmt.Sprintf("duplicate handle stateKey '%s' at %s.yStateKey (already bound by 'xStateKey')", yk, path),
+				"a unique stateKey across handle axes",
+			)
+		}
+	}
+	if xV, hasX := res.Fields["x"]; hasX {
+		if xb, hasXB := res.Fields["xBounds"].(Obj); hasXB {
+			xv, _ := numericFloat(xV)
+			minF, _ := numericFloat(xb.Fields["min"])
+			maxF, _ := numericFloat(xb.Fields["max"])
+			if xv < minF || xv > maxF {
+				failExpecting(
+					CodeWrongType,
+					path+".x",
+					fmt.Sprintf("handle x %g lies outside xBounds [%g, %g] at %s.x", xv, minF, maxF, path),
+					"an x coordinate inside declared xBounds",
+				)
+			}
+		}
+	}
+	if yV, hasY := res.Fields["y"]; hasY {
+		if yb, hasYB := res.Fields["yBounds"].(Obj); hasYB {
+			yv, _ := numericFloat(yV)
+			minF, _ := numericFloat(yb.Fields["min"])
+			maxF, _ := numericFloat(yb.Fields["max"])
+			if yv < minF || yv > maxF {
+				failExpecting(
+					CodeWrongType,
+					path+".y",
+					fmt.Sprintf("handle y %g lies outside yBounds [%g, %g] at %s.y", yv, minF, maxF, path),
+					"a y coordinate inside declared yBounds",
+				)
+			}
+		}
+	}
+	return res
+}
+
+// decodeDrawingHandles decodes DrawingSpec.handles (Phase 3077, WIRE_FORMAT.md
+// §3.6.41), enforcing R9 (at most 64 handles), R7 (unique handle ids), and R10
+// (unique stateKeys across all handles). Empty arrays normalise to omitted via
+// the IDL omit-at-default row.
+func decodeDrawingHandles(w *walkState, raw any, path string) Value {
+	arr := expectArray(raw, path)
+	if len(arr) > maxDrawingHandles {
+		failExpecting(
+			CodeWrongType,
+			path,
+			fmt.Sprintf("drawing declares %d handles at %s, exceeding ceiling of %d", len(arr), path, maxDrawingHandles),
+			fmt.Sprintf("at most %d drawing handles", maxDrawingHandles),
+		)
+	}
+	out := make(Arr, len(arr))
+	for i, item := range arr {
+		out[i] = decodeDrawingHandle(w, item, path+"["+strconv.Itoa(i)+"]")
+	}
+
+	seenIDs := make(map[string]int, len(out))
+	seenKeys := make(map[string]string, len(out)*2)
+	for i, item := range out {
+		h := item.(Obj)
+		id := string(h.Fields["id"].(Str))
+		if firstIdx, dup := seenIDs[id]; dup {
+			failExpecting(
+				CodeWrongType,
+				fmt.Sprintf("%s[%d].id", path, i),
+				fmt.Sprintf("duplicate handle id '%s' at %s[%d].id (already declared at handles[%d])", id, path, i, firstIdx),
+				"a unique handle id within Drawing.handles",
+			)
+		}
+		seenIDs[id] = i
+
+		for _, axisField := range [...]string{"xStateKey", "yStateKey"} {
+			kv, ok := h.Fields[axisField].(Str)
+			if !ok {
+				continue
+			}
+			k := string(kv)
+			if firstOwner, dup := seenKeys[k]; dup {
+				failExpecting(
+					CodeWrongType,
+					fmt.Sprintf("%s[%d].%s", path, i, axisField),
+					fmt.Sprintf("duplicate handle stateKey '%s' at %s[%d].%s (already bound by '%s')", k, path, i, axisField, firstOwner),
+					"a unique stateKey across handles",
+				)
+			}
+			seenKeys[k] = fmt.Sprintf("handles[%d].%s", i, axisField)
+		}
+	}
+	return out
+}
+
+// checkDrawingCrossSlotKeys enforces R10 / §3.2 cross-slot uniqueness when a
+// Drawing declares both manipulation and handles.
+func checkDrawingCrossSlotKeys(drawing Obj, path string) {
+	manip, hasManip := drawing.Fields["manipulation"].(Obj)
+	handles, hasHandles := drawing.Fields["handles"].(Arr)
+	if !hasManip || !hasHandles || len(handles) == 0 {
+		return
+	}
+	manipKeys := make(map[string]string, len(manipulationChannelSpecs))
+	for _, ch := range manipulationChannelSpecs {
+		if axis, ok := manip.Fields[ch.name].(Obj); ok {
+			if key, ok := axis.Fields["stateKey"].(Str); ok {
+				manipKeys[string(key)] = "manipulation." + ch.name
+			}
+		}
+	}
+	for i, item := range handles {
+		h, ok := item.(Obj)
+		if !ok {
+			continue
+		}
+		for _, axisField := range [...]string{"xStateKey", "yStateKey"} {
+			kv, ok := h.Fields[axisField].(Str)
+			if !ok {
+				continue
+			}
+			k := string(kv)
+			if owner, hit := manipKeys[k]; hit {
+				failExpecting(
+					CodeWrongType,
+					fmt.Sprintf("%s.handles[%d].%s", path, i, axisField),
+					fmt.Sprintf("handle stateKey '%s' at %s.handles[%d].%s collides with '%s'", k, path, i, axisField, owner),
+					"a unique stateKey across manipulation and handles",
+				)
+			}
+		}
+	}
+}
+
 // ── Form fields (0.2.0 filters unification + 0.2.1 symmetric auto-bind) ─────
 
 // controlAutoBind is the auto-bind context for a control's `value` slot: a
@@ -4353,19 +4605,24 @@ func (handArms) armMath(w *walkState, obj map[string]any, path string) Obj {
 	return s.build("Math")
 }
 
-// Phases 524 / 642 / 3076 — geometry static; the closed Shape / CurveCommand
-// DUs default-deny an unknown discriminator; DrawStyle carries the
-// bindings + the optional markId; optional manipulation declares 2D drag/pan/zoom
-// channels bound to numeric state keys (strictly omitted when absent).
+// Phases 524 / 642 / 3076 / 3077 — geometry static; the closed Shape /
+// CurveCommand DUs default-deny an unknown discriminator; DrawStyle carries the
+// bindings + the optional markId; optional manipulation declares 2D
+// drag/pan/zoom channels and optional handles declares bounded draggable 2D
+// control points bound to numeric state keys (both strictly omitted when
+// absent/empty).
 func (handArms) armDrawing(w *walkState, obj map[string]any, path string) Obj {
 	s := newKindSpec(w, obj, path, &idl.KindDrawing)
 	s.field("description", decodeTextSource)
+	s.field("handles", decodeDrawingHandles)
 	s.field("manipulation", decodeDrawingManipulation)
 	s.field("shapes", decodeShapeArray)
 	s.field("style", decodeDrawStyle)
 	s.field("title", decodeTextSource)
 	s.field("viewBox", decodeViewBox)
-	return s.build("Drawing")
+	res := s.build("Drawing")
+	checkDrawingCrossSlotKeys(res, path)
+	return res
 }
 
 // decodeSelectValue applies the Phase 1962 `value` rule (WIRE_FORMAT.md, "Select
