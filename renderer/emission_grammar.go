@@ -37,7 +37,27 @@ const cssRefusalAttribute = "data-fuaran-css-refused"
 
 var cssForbiddenChars = ";{}" + string(rune(92))
 
-var cssForbiddenFunctions = []string{"url(", "expression("}
+var cssForbiddenFunctions = []string{"url(", "expression(", "image-set(", "src(", "cross-fade("}
+
+func hasBalancedBrackets(value string) bool {
+	var stack []rune
+	for _, ch := range value {
+		switch ch {
+		case '(':
+			stack = append(stack, ')')
+		case '[':
+			stack = append(stack, ']')
+		case '{':
+			stack = append(stack, '}')
+		case ')', ']', '}':
+			if len(stack) == 0 || stack[len(stack)-1] != ch {
+				return false
+			}
+			stack = stack[:len(stack)-1]
+		}
+	}
+	return len(stack) == 0
+}
 
 // IsSafeCSSValue reports whether a string is safe to concatenate into a CSS
 // declaration.
@@ -48,11 +68,12 @@ var cssForbiddenFunctions = []string{"url(", "expression("}
 // lands in a stylesheet; `\` is CSS's own escape introducer, so `\3b` is a
 // semicolon the character scan would otherwise never see — refusing the
 // introducer is what makes the rest of the list total; C0 controls and DEL are
-// parser-differential fodder and never meaningful in a value.
+// parser-differential fodder and never meaningful in a value; `/*` opens a
+// comment; unbalanced `(`, `[`, `{` brackets let a value swallow subsequent
+// declarations in a stylesheet.
 //
-// url( and expression( are refused by NAME rather than by character, because
-// their harm is not in their punctuation: url( fetches, which is the finding,
-// and expression( executes on legacy engines.
+// url(, expression(, image-set(, src(, and cross-fade( are refused by NAME
+// rather than by character, because their harm is not in their punctuation.
 //
 // What this does NOT promise: it is not a CSS parser and says nothing about
 // whether the surviving string is a VALID value for the property it lands in.
@@ -67,6 +88,12 @@ func IsSafeCSSValue(value string) bool {
 			return false
 		}
 	}
+	if strings.Contains(value, "/*") {
+		return false
+	}
+	if !hasBalancedBrackets(value) {
+		return false
+	}
 	// Case-insensitive and whitespace-tolerant on the CSS side: `URL (` and
 	// `url\n(` are one token to a CSS tokenizer, so a scan for the literal
 	// lowercase spelling alone is a scan a payload walks past.
@@ -76,7 +103,7 @@ func IsSafeCSSValue(value string) bool {
 			b.WriteRune(ch)
 		}
 	}
-	squashed := strings.ToLower(b.String())
+	squashed := asciiLower(b.String())
 	for _, fn := range cssForbiddenFunctions {
 		if strings.Contains(squashed, fn) {
 			return false
@@ -150,16 +177,38 @@ func isHexDigit(c rune) bool {
 	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 }
 
-// IsColourValue reports whether a string is a CSS colour in the closed grammar:
-// a #rgb / #rrggbb / #rrggbbaa hex, one of the keywords, or a call to one of the
-// named colour functions.
-//
-// A paint slot needs a POSITIVE grammar where a generic CSS value needs only a
-// denylist, and that asymmetry is the finding: url(https://collector/x) contains
-// no forbidden character, and in an SVG fill it names a paint server the user
-// agent FETCHES. Only naming what a colour may BE excludes it.
-func IsColourValue(value string) bool {
-	t := strings.TrimSpace(value)
+func isSingleClosedCall(t string, openIdx int) bool {
+	if openIdx < 0 || openIdx >= len(t) || t[openIdx] != '(' {
+		return false
+	}
+	depth := 0
+	for i := openIdx; i < len(t); i++ {
+		switch t[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth < 0 || (depth == 0 && i < len(t)-1) {
+				return false
+			}
+		}
+	}
+	return depth == 0
+}
+
+func isFuaranPaintPropertyName(name string) bool {
+	if !strings.HasPrefix(name, "--fuaran-") || len(name) <= 9 {
+		return false
+	}
+	for _, ch := range name[9:] {
+		if !((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func isLiteralColourTrimmed(t string) bool {
 	if t == "" {
 		return false
 	}
@@ -178,13 +227,69 @@ func IsColourValue(value string) bool {
 	if isCSSIdent(t) {
 		return true
 	}
-	lower := strings.ToLower(t)
+	lower := asciiLower(t)
+	var noWs strings.Builder
+	for _, ch := range lower {
+		if ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r' && ch != '\f' && ch != '\v' {
+			noWs.WriteRune(ch)
+		}
+	}
+	if strings.Contains(noWs.String(), "var(") {
+		return false
+	}
 	for _, fn := range colourFunctions {
-		if strings.HasPrefix(lower, fn) && strings.HasSuffix(lower, ")") && IsSafeCSSValue(t) {
-			return true
+		if strings.HasPrefix(lower, fn) {
+			return isSingleClosedCall(t, len(fn)-1) && IsSafeCSSValue(t)
 		}
 	}
 	return false
+}
+
+func isFuaranVarColourTrimmed(t string) bool {
+	if len(t) < 6 || asciiLower(t[:4]) != "var(" {
+		return false
+	}
+	if !isSingleClosedCall(t, 3) || !IsSafeCSSValue(t) {
+		return false
+	}
+	inner := t[4 : len(t)-1]
+	depth := 0
+	commaIdx := -1
+	for i := 0; i < len(inner); i++ {
+		switch inner[i] {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		case ',':
+			if depth == 0 {
+				if commaIdx >= 0 {
+					return false
+				}
+				commaIdx = i
+			}
+		}
+	}
+	if commaIdx < 0 {
+		return isFuaranPaintPropertyName(strings.TrimSpace(inner))
+	}
+	propName := strings.TrimSpace(inner[:commaIdx])
+	fallback := strings.TrimSpace(inner[commaIdx+1:])
+	return isFuaranPaintPropertyName(propName) && fallback != "" && isLiteralColourTrimmed(fallback)
+}
+
+// IsColourValue reports whether a string is a CSS colour in the closed grammar:
+// a #rgb / #rrggbb / #rrggbbaa hex, one of the keywords, a single closed call
+// to one of the named colour functions, or a closed var(--fuaran-<ident>) paint
+// reference (with at most one optional non-var literal IsColourValue fallback).
+//
+// A paint slot needs a POSITIVE grammar where a generic CSS value needs only a
+// denylist, and that asymmetry is the finding: url(https://collector/x) contains
+// no forbidden character, and in an SVG fill it names a paint server the user
+// agent FETCHES. Only naming what a colour may BE excludes it.
+func IsColourValue(value string) bool {
+	t := strings.TrimSpace(value)
+	return isLiteralColourTrimmed(t) || isFuaranVarColourTrimmed(t)
 }
 
 // SanitizePaintValue returns the value when it is a colour and "none" when it

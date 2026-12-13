@@ -97,11 +97,30 @@ func TestDrawingPaintAllowTwins(t *testing.T) {
 	// The named colour is the load-bearing one. An enumerated keyword list
 	// refuses `steelblue`, and its failure mode is silent: the shape is
 	// repainted, not reported.
-	for _, paint := range []string{"#39c", "#336699", "steelblue", "currentColor", "rgb(1 2 3)"} {
+	for _, paint := range []string{"#39c", "#336699", "steelblue", "currentColor", "rgb(1 2 3)", "var(--fuaran-tone-brand-bg)", "var(--fuaran-tone-brand-bg, #3730a3)"} {
 		node := mustDecode(t, `{"id":"d","kind":{"$type":"Drawing","shapes":[{"$type":"Circle","cx":5,"cy":5,"r":2,"style":{"fill":{"$type":"Static","value":`+quote(paint)+`}}}],"style":{},"viewBox":{"height":10,"minX":0,"minY":0,"width":10}}}`)
 		html := renderHTML(t, node, BindingSources{})
 		if !strings.Contains(html, `fill="`+paint+`"`) {
 			t.Errorf("paint %q was not emitted verbatim:\n%s", paint, html)
+		}
+	}
+}
+
+func TestDrawingPaintRefusesExfilAndDisallowedVar(t *testing.T) {
+	for _, bad := range []string{
+		`image-set("https://evil.example/x")`,
+		`src("https://evil.example/x")`,
+		`rgb(0,0,0) image-set("https://evil.example/x")`,
+		`var(--evil)`,
+		`var(--fuaran-a, var(--fuaran-b))`,
+	} {
+		node := mustDecode(t, `{"id":"d","kind":{"$type":"Drawing","shapes":[{"$type":"Circle","cx":5,"cy":5,"r":2,"style":{"fill":{"$type":"Static","value":`+quote(bad)+`}}}],"style":{},"viewBox":{"height":10,"minX":0,"minY":0,"width":10}}}`)
+		html := renderHTML(t, node, BindingSources{})
+		if strings.Contains(html, "evil.example") {
+			t.Errorf("paint %q leaked into document:\n%s", bad, html)
+		}
+		if !strings.Contains(html, `fill="none"`) {
+			t.Errorf("refused paint %q did not degrade to none:\n%s", bad, html)
 		}
 	}
 }

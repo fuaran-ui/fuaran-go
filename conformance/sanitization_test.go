@@ -114,7 +114,13 @@ func TestSanitizationCorpus(t *testing.T) {
 	}
 
 	t.Run("every group is claimed", func(t *testing.T) {
-		known := map[string]bool{"url-floor": true, "markdown-body": true, "text-source": true}
+		known := map[string]bool{
+			"url-floor":     true,
+			"markdown-body": true,
+			"text-source":   true,
+			"css-value":     true,
+			"paint-value":   true,
+		}
 		for id := range notApplicable {
 			known[id] = true
 		}
@@ -175,6 +181,39 @@ func TestSanitizationCorpus(t *testing.T) {
 				// this host, and it escapes by construction — which is what makes the
 				// legitimate `a < b && c > d` case survive intact rather than stripped.
 				assertInert(t, renderer.MarkdownToHTML(c.Input), c)
+			})
+		}
+	})
+
+	t.Run("css-value", func(t *testing.T) {
+		cases := sanitizationCases(m, "css-value")
+		t.Logf("sanitization/css-value: %d cases", len(cases))
+		for _, c := range cases {
+			t.Run(c.ID, func(t *testing.T) {
+				want := c.Invariant == "accept"
+				if got := renderer.IsSafeCSSValue(c.Input); got != want {
+					t.Errorf("IsSafeCSSValue(%q) = %v, want %v", c.Input, got, want)
+				}
+			})
+		}
+	})
+
+	t.Run("paint-value", func(t *testing.T) {
+		cases := sanitizationCases(m, "paint-value")
+		t.Logf("sanitization/paint-value: %d cases", len(cases))
+		for _, c := range cases {
+			t.Run(c.ID, func(t *testing.T) {
+				want := c.Invariant == "accept"
+				if got := renderer.IsColourValue(c.Input); got != want {
+					t.Errorf("IsColourValue(%q) = %v, want %v", c.Input, got, want)
+				}
+				wantPaint := "none"
+				if want {
+					wantPaint = strings.TrimSpace(c.Input)
+				}
+				if gotPaint := renderer.SanitizePaintValue(c.Input); gotPaint != wantPaint {
+					t.Errorf("SanitizePaintValue(%q) = %q, want %q", c.Input, gotPaint, wantPaint)
+				}
 			})
 		}
 	})
