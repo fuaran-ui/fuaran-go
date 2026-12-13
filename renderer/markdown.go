@@ -1,8 +1,12 @@
 package renderer
 
 import (
+	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/fuaran-ui/fuaran-go/wire"
 )
 
 // Deterministic GFM markdown → HTML renderer, stdlib only — a faithful port
@@ -128,8 +132,13 @@ var namedEntities = map[string]string{
 }
 
 // tryDecodeEntity decodes an entity at text[i] ('&'), returning (chars, next, ok).
+// Bounded scan (at most 36 bytes to ';') so unmatched '&' runs are O(1).
 func tryDecodeEntity(text string, i int) (string, int, bool) {
-	semi := strings.IndexByte(text[i:], ';')
+	limit := i + 36
+	if limit > len(text) {
+		limit = len(text)
+	}
+	semi := strings.IndexByte(text[i:limit], ';')
 	if semi < 0 {
 		return "", 0, false
 	}
@@ -167,7 +176,7 @@ func tryDecodeEntity(text string, i int) (string, int, bool) {
 	return "", 0, false
 }
 
-// ── Inline AST ──────────────────────────────────────────────────────────────
+// ── Inline AST & O(N) scan index ─────────────────────────────────────────────
 
 type inline struct {
 	kind string // "text" | "raw" | "emph" | "strong" | "strike" | "soft" | "hard"
@@ -179,6 +188,227 @@ type refDef struct {
 	url      string
 	title    string
 	hasTitle bool
+}
+
+type inlineIndex struct {
+	text         string
+	btEnd        []int
+	runsByLen    map[int][]int
+	bracketClose []int
+	parenClose   []int
+	nextGt       []int
+	nextDq       []int
+	nextSq       []int
+	nextWS       []int
+	nextNonWS    []int
+	nextSemi     []int
+}
+
+func buildInlineIndex(text string) *inlineIndex {
+	n := len(text)
+	idx := &inlineIndex{
+		text:         text,
+		btEnd:        make([]int, n),
+		runsByLen:    make(map[int][]int),
+		bracketClose: make([]int, n),
+		parenClose:   make([]int, n),
+		nextGt:       make([]int, n+1),
+		nextDq:       make([]int, n+1),
+		nextSq:       make([]int, n+1),
+		nextWS:       make([]int, n+1),
+		nextNonWS:    make([]int, n+1),
+		nextSemi:     make([]int, n+1),
+	}
+	for i := range n {
+		idx.bracketClose[i] = -1
+		idx.parenClose[i] = -1
+	}
+
+	// Pass 1: backtick runs (left-to-right).
+	for i := 0; i < n; {
+		if text[i] == '`' {
+			j := i + 1
+			for j < n && text[j] == '`' {
+				j++
+			}
+			idx.btEnd[i] = j
+			rLen := j - i
+			idx.runsByLen[rLen] = append(idx.runsByLen[rLen], i)
+			i = j
+		} else {
+			i++
+		}
+	}
+
+	// Pass 2: backward next-byte indices in O(N).
+	idx.nextGt[n] = -1
+	idx.nextDq[n] = -1
+	idx.nextSq[n] = -1
+	idx.nextSemi[n] = -1
+	idx.nextWS[n] = n
+	idx.nextNonWS[n] = n
+	for i := n - 1; i >= 0; i-- {
+		c := text[i]
+		if c == '>' {
+			idx.nextGt[i] = i
+		} else {
+			idx.nextGt[i] = idx.nextGt[i+1]
+		}
+		if c == '"' {
+			idx.nextDq[i] = i
+		} else {
+			idx.nextDq[i] = idx.nextDq[i+1]
+		}
+		if c == '\'' {
+			idx.nextSq[i] = i
+		} else {
+			idx.nextSq[i] = idx.nextSq[i+1]
+		}
+		if c == ';' {
+			idx.nextSemi[i] = i
+		} else {
+			idx.nextSemi[i] = idx.nextSemi[i+1]
+		}
+		if c == ' ' || c == '\t' || c == '\n' {
+			idx.nextWS[i] = i
+		} else {
+			idx.nextWS[i] = idx.nextWS[i+1]
+		}
+		if mdIsWS(c) {
+			idx.nextNonWS[i] = idx.nextNonWS[i+1]
+		} else {
+			idx.nextNonWS[i] = i
+		}
+	}
+
+	// Pass 3: O(N) bracket matching (skipping \x and matching code spans).
+	var bStack []int
+	for i := 0; i < n; {
+		c := text[i]
+		switch {
+		case c == '\\' && i+1 < n:
+			i += 2
+		case c == '`':
+			if _, next, ok := idx.scanCodeSpan(i); ok {
+				i = next
+			} else {
+				i++
+			}
+		case c == '[':
+			bStack = append(bStack, i)
+			i++
+		case c == ']':
+			if len(bStack) > 0 {
+				openPos := bStack[len(bStack)-1]
+				bStack = bStack[:len(bStack)-1]
+				idx.bracketClose[openPos] = i
+			}
+			i++
+		default:
+			i++
+		}
+	}
+
+	// Pass 4: O(N) inline-destination parenthesis matching before whitespace.
+	var pStack []int
+	for i := 0; i < n; {
+		c := text[i]
+		switch {
+		case c == '\\' && i+1 < n && mdIsASCIIPunct(text[i+1]):
+			i += 2
+		case c == ' ' || c == '\t' || c == '\n':
+			pStack = pStack[:0]
+			i++
+		case c == '(':
+			pStack = append(pStack, i)
+			i++
+		case c == ')':
+			if len(pStack) > 0 {
+				openPos := pStack[len(pStack)-1]
+				pStack = pStack[:len(pStack)-1]
+				idx.parenClose[openPos] = i
+			}
+			i++
+		default:
+			i++
+		}
+	}
+
+	return idx
+}
+
+func (idx *inlineIndex) scanCodeSpan(i int) (inline, int, bool) {
+	end := idx.btEnd[i]
+	if end == 0 {
+		return inline{}, 0, false
+	}
+	openLen := end - i
+	starts := idx.runsByLen[openLen]
+	pos := sort.SearchInts(starts, end)
+	if pos >= len(starts) {
+		return inline{}, 0, false
+	}
+	closeStart := starts[pos]
+	raw := idx.text[end:closeStart]
+	collapsed := strings.ReplaceAll(raw, "\r\n", " ")
+	collapsed = strings.ReplaceAll(collapsed, "\n", " ")
+	collapsed = strings.ReplaceAll(collapsed, "\r", " ")
+	if len(collapsed) >= 2 && collapsed[0] == ' ' && collapsed[len(collapsed)-1] == ' ' && strings.TrimSpace(collapsed) != "" {
+		collapsed = collapsed[1 : len(collapsed)-1]
+	}
+	return inline{kind: "raw", text: "<code>" + mdEscape(collapsed) + "</code>"}, closeStart + openLen, true
+}
+
+func lookupRefIdx(refs map[string]refDef, maxRefLen int, idx *inlineIndex, lo, hi int) (refDef, bool) {
+	if len(refs) == 0 || lo >= hi {
+		return refDef{}, false
+	}
+	p := idx.nextNonWS[lo]
+	if p >= hi {
+		return refDef{}, false
+	}
+	var sb strings.Builder
+	inWS := false
+	for p < hi {
+		c := idx.text[p]
+		if mdIsWS(c) {
+			np := idx.nextNonWS[p]
+			if np >= hi {
+				break
+			}
+			inWS = true
+			p = np
+			continue
+		}
+		if inWS {
+			sb.WriteByte(' ')
+			if sb.Len() > maxRefLen {
+				return refDef{}, false
+			}
+			inWS = false
+		}
+		if c < 128 {
+			if c >= 'A' && c <= 'Z' {
+				sb.WriteByte(c + ('a' - 'A'))
+			} else {
+				sb.WriteByte(c)
+			}
+			if sb.Len() > maxRefLen {
+				return refDef{}, false
+			}
+			p++
+		} else {
+			r, w := utf8.DecodeRuneInString(idx.text[p:hi])
+			sb.WriteString(strings.ToLower(string(r)))
+			if sb.Len() > maxRefLen {
+				return refDef{}, false
+			}
+			p += w
+		}
+	}
+	key := strings.TrimSpace(sb.String())
+	def, ok := refs[key]
+	return def, ok
 }
 
 // normLabel trims, collapses internal whitespace, and lowercases (the
@@ -391,20 +621,214 @@ func matchBracket(text string, open0 int) int {
 	return -1
 }
 
+func (idx *inlineIndex) scanAutolink(policy EgressPolicy, i int) (inline, int, bool) {
+	close := idx.nextGt[i]
+	if close < 0 {
+		return inline{}, 0, false
+	}
+	body := idx.text[i+1 : close]
+	if body == "" || strings.ContainsAny(body, " <") {
+		return inline{}, 0, false
+	}
+	colon := strings.IndexByte(body, ':')
+	looksURI := colon >= 2 && colon <= 32 &&
+		((body[0] >= 'a' && body[0] <= 'z') || (body[0] >= 'A' && body[0] <= 'Z'))
+	if looksURI {
+		for k := 0; k < colon; k++ {
+			if !isSchemeChar(body[k]) {
+				looksURI = false
+				break
+			}
+		}
+	}
+	looksEmail := !looksURI && strings.Contains(body, "@") && !strings.Contains(body, ":") && strings.IndexByte(body, '@') > 0
+	if looksURI {
+		safe, markers := markdownDestination(policy, EgressHyperlink, body)
+		return inline{kind: "raw",
+			text: `<a href="` + mdEscape(safe) + `"` + egressAttrs(markers) + ">" + mdEscape(body) + "</a>"}, close + 1, true
+	}
+	if looksEmail {
+		verdict := policy.CheckDestination(EgressHyperlink, "mailto:"+body)
+		if verdict.Kind == EgressAllowed {
+			return inline{kind: "raw", text: `<a href="mailto:` + mdEscape(body) + `">` + mdEscape(body) + "</a>"}, close + 1, true
+		}
+		var markers []egressMarker
+		if name, value, ok := verdict.RefusalMarker(); ok {
+			markers = []egressMarker{{name, value}}
+		}
+		return inline{kind: "raw",
+			text: `<a href="` + mdEscape(EgressRefusalURL) + `"` + egressAttrs(markers) + ">" + mdEscape(body) + "</a>"}, close + 1, true
+	}
+	return inline{}, 0, false
+}
+
+func (idx *inlineIndex) scanInlineDestination(start int) (url, title string, hasTitle bool, next int, ok bool) {
+	text := idx.text
+	n := len(text)
+	i := idx.nextNonWS[start]
+	if i >= n {
+		return "", "", false, 0, false
+	}
+	if text[i] == '<' {
+		closeIdx := idx.nextGt[i]
+		if closeIdx < 0 {
+			return "", "", false, 0, false
+		}
+		url = text[i+1 : closeIdx]
+		i = closeIdx + 1
+	} else {
+		// start-1 is the opening '(' of `](`.
+		if i == start {
+			if rp := idx.parenClose[start-1]; rp >= 0 {
+				var parts strings.Builder
+				for p := i; p < rp; {
+					if text[p] == '\\' && p+1 < rp && mdIsASCIIPunct(text[p+1]) {
+						parts.WriteByte(text[p+1])
+						p += 2
+					} else {
+						parts.WriteByte(text[p])
+						p++
+					}
+				}
+				return parts.String(), "", false, rp + 1, true
+			}
+		} else {
+			wsLim := idx.nextWS[i]
+			pdepth := 0
+			for p := i; p < wsLim; {
+				ch := text[p]
+				if ch == '\\' && p+1 < wsLim && mdIsASCIIPunct(text[p+1]) {
+					p += 2
+				} else if ch == '(' {
+					pdepth++
+					p++
+				} else if ch == ')' {
+					if pdepth == 0 {
+						var parts strings.Builder
+						for q := i; q < p; {
+							if text[q] == '\\' && q+1 < p && mdIsASCIIPunct(text[q+1]) {
+								parts.WriteByte(text[q+1])
+								q += 2
+							} else {
+								parts.WriteByte(text[q])
+								q++
+							}
+						}
+						return parts.String(), "", false, p + 1, true
+					}
+					pdepth--
+					p++
+				} else {
+					p++
+				}
+			}
+		}
+		ws := idx.nextWS[i]
+		if ws >= n {
+			return "", "", false, 0, false
+		}
+		// Check trailing whitespace/title/`)` BEFORE allocating URL builder.
+		j := idx.nextNonWS[ws]
+		if j < n && (text[j] == '"' || text[j] == '\'') {
+			q := text[j]
+			tClose := -1
+			if q == '"' {
+				tClose = idx.nextDq[j+1]
+			} else {
+				tClose = idx.nextSq[j+1]
+			}
+			if tClose >= 0 {
+				afterTitle := idx.nextNonWS[tClose+1]
+				if afterTitle >= n || text[afterTitle] != ')' {
+					return "", "", false, 0, false
+				}
+				title = text[j+1 : tClose]
+				hasTitle = true
+				next = afterTitle + 1
+			} else {
+				if j >= n || text[j] != ')' {
+					return "", "", false, 0, false
+				}
+				next = j + 1
+			}
+		} else {
+			if j >= n || text[j] != ')' {
+				return "", "", false, 0, false
+			}
+			next = j + 1
+		}
+		var parts strings.Builder
+		for p := i; p < ws; {
+			if text[p] == '\\' && p+1 < ws && mdIsASCIIPunct(text[p+1]) {
+				parts.WriteByte(text[p+1])
+				p += 2
+			} else {
+				parts.WriteByte(text[p])
+				p++
+			}
+		}
+		return parts.String(), title, hasTitle, next, true
+	}
+
+	j := idx.nextNonWS[i]
+	if j < n && (text[j] == '"' || text[j] == '\'') {
+		q := text[j]
+		tClose := -1
+		if q == '"' {
+			tClose = idx.nextDq[j+1]
+		} else {
+			tClose = idx.nextSq[j+1]
+		}
+		if tClose >= 0 {
+			title = text[j+1 : tClose]
+			hasTitle = true
+			i = idx.nextNonWS[tClose+1]
+		} else {
+			i = j
+		}
+	} else {
+		i = j
+	}
+	if i < n && text[i] == ')' {
+		return url, title, hasTitle, i + 1, true
+	}
+	return "", "", false, 0, false
+}
+
 func renderInlines(nodes []inline) string {
+	type frame struct {
+		node    inline
+		closing string
+	}
+	stack := make([]frame, 0, len(nodes))
+	for i := len(nodes) - 1; i >= 0; i-- {
+		stack = append(stack, frame{node: nodes[i]})
+	}
 	var sb strings.Builder
-	for _, node := range nodes {
-		switch node.kind {
+	for len(stack) > 0 {
+		f := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if f.closing != "" {
+			sb.WriteString(f.closing)
+			continue
+		}
+		switch f.node.kind {
 		case "text":
-			sb.WriteString(mdEscape(node.text))
+			sb.WriteString(mdEscape(f.node.text))
 		case "raw":
-			sb.WriteString(node.text)
-		case "emph":
-			sb.WriteString("<em>" + renderInlines(node.kids) + "</em>")
-		case "strong":
-			sb.WriteString("<strong>" + renderInlines(node.kids) + "</strong>")
-		case "strike":
-			sb.WriteString("<del>" + renderInlines(node.kids) + "</del>")
+			sb.WriteString(f.node.text)
+		case "emph", "strong", "strike":
+			openTag, closeTag := "<em>", "</em>"
+			if f.node.kind == "strong" {
+				openTag, closeTag = "<strong>", "</strong>"
+			} else if f.node.kind == "strike" {
+				openTag, closeTag = "<del>", "</del>"
+			}
+			sb.WriteString(openTag)
+			stack = append(stack, frame{closing: closeTag})
+			for i := len(f.node.kids) - 1; i >= 0; i-- {
+				stack = append(stack, frame{node: f.node.kids[i]})
+			}
 		case "soft":
 			sb.WriteString("\n")
 		case "hard":
@@ -415,13 +839,21 @@ func renderInlines(nodes []inline) string {
 }
 
 func plainText(nodes []inline) string {
+	stack := make([]inline, 0, len(nodes))
+	for i := len(nodes) - 1; i >= 0; i-- {
+		stack = append(stack, nodes[i])
+	}
 	var sb strings.Builder
-	for _, node := range nodes {
+	for len(stack) > 0 {
+		node := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
 		switch node.kind {
 		case "text":
 			sb.WriteString(node.text)
 		case "emph", "strong", "strike":
-			sb.WriteString(plainText(node.kids))
+			for i := len(node.kids) - 1; i >= 0; i-- {
+				stack = append(stack, node.kids[i])
+			}
 		case "soft", "hard":
 			sb.WriteByte(' ')
 		}
@@ -489,6 +921,17 @@ func citedSpan(citation Citation, titleAttr, inner string) string {
 }
 
 func tokenize(refs map[string]refDef, policy EgressPolicy, citations []Citation, text string) []*mdToken {
+	return tokenizeDepth(refs, policy, citations, text, 0)
+}
+
+func tokenizeDepth(refs map[string]refDef, policy EgressPolicy, citations []Citation, text string, depth int) []*mdToken {
+	idx := buildInlineIndex(text)
+	maxRefLen := 0
+	for k := range refs {
+		if len(k) > maxRefLen {
+			maxRefLen = len(k)
+		}
+	}
 	var toks []*mdToken
 	n := len(text)
 	i := 0
@@ -508,7 +951,7 @@ func tokenize(refs map[string]refDef, policy EgressPolicy, citations []Citation,
 	}
 	makeImage := func(labelText, url, title string, hasTitle bool) {
 		flush()
-		alt := plainText(parseInlines(refs, policy, citations, labelText))
+		alt := plainText(parseInlinesDepth(refs, policy, citations, labelText, depth+1))
 		safe, markers := markdownDestination(policy, EgressMedia, url)
 		titleAttr := ""
 		if hasTitle {
@@ -519,7 +962,7 @@ func tokenize(refs map[string]refDef, policy EgressPolicy, citations []Citation,
 	}
 	makeLink := func(labelText, url, title string, hasTitle bool) {
 		flush()
-		inner := renderInlines(parseInlines(refs, policy, citations, labelText))
+		inner := renderInlines(parseInlinesDepth(refs, policy, citations, labelText, depth+1))
 		titleAttr := ""
 		if hasTitle {
 			titleAttr = ` title="` + mdEscape(title) + `"`
@@ -546,7 +989,7 @@ func tokenize(refs map[string]refDef, policy EgressPolicy, citations []Citation,
 			pending.WriteByte(text[i+1])
 			i += 2
 		case c == '`':
-			if node, next, ok := scanCodeSpan(text, i); ok {
+			if node, next, ok := idx.scanCodeSpan(i); ok {
 				flush()
 				toks = append(toks, nodeToken(node))
 				i = next
@@ -562,8 +1005,8 @@ func tokenize(refs map[string]refDef, policy EgressPolicy, citations []Citation,
 				pending.WriteByte(c)
 				i++
 			}
-		case c == '<':
-			if node, next, ok := scanAutolink(policy, text, i); ok {
+		case c == '<' && depth < wire.MaxMarkdownDepth:
+			if node, next, ok := idx.scanAutolink(policy, i); ok {
 				flush()
 				toks = append(toks, nodeToken(node))
 				i = next
@@ -571,8 +1014,8 @@ func tokenize(refs map[string]refDef, policy EgressPolicy, citations []Citation,
 				pending.WriteByte(c)
 				i++
 			}
-		case c == '!' && i+1 < n && text[i+1] == '[':
-			closeIdx := matchBracket(text, i+1)
+		case c == '!' && i+1 < n && text[i+1] == '[' && depth < wire.MaxMarkdownDepth:
+			closeIdx := idx.bracketClose[i+1]
 			if closeIdx == -1 {
 				pending.WriteByte(c)
 				i++
@@ -580,7 +1023,7 @@ func tokenize(refs map[string]refDef, policy EgressPolicy, citations []Citation,
 			}
 			labelText := text[i+2 : closeIdx]
 			if closeIdx+1 < n && text[closeIdx+1] == '(' {
-				if url, title, hasTitle, next, ok := scanInlineDestination(text, closeIdx+2); ok {
+				if url, title, hasTitle, next, ok := idx.scanInlineDestination(closeIdx + 2); ok {
 					makeImage(labelText, url, title, hasTitle)
 					i = next
 				} else {
@@ -589,25 +1032,24 @@ func tokenize(refs map[string]refDef, policy EgressPolicy, citations []Citation,
 				}
 				break
 			}
-			refLabel, consumedTo := labelText, closeIdx+1
+			refLo, refHi, consumedTo := i+2, closeIdx, closeIdx+1
 			if closeIdx+1 < n && text[closeIdx+1] == '[' {
-				if r2 := matchBracket(text, closeIdx+1); r2 > 0 {
-					inner := text[closeIdx+2 : r2]
-					if strings.TrimSpace(inner) != "" {
-						refLabel = inner
+				if r2 := idx.bracketClose[closeIdx+1]; r2 > 0 {
+					if idx.nextNonWS[closeIdx+2] < r2 {
+						refLo, refHi = closeIdx+2, r2
 					}
 					consumedTo = r2 + 1
 				}
 			}
-			if found, ok := refs[normLabel(refLabel)]; ok {
+			if found, ok := lookupRefIdx(refs, maxRefLen, idx, refLo, refHi); ok {
 				makeImage(labelText, found.url, found.title, found.hasTitle)
 				i = consumedTo
 			} else {
 				pending.WriteByte(c)
 				i++
 			}
-		case c == '[':
-			closeIdx := matchBracket(text, i)
+		case c == '[' && depth < wire.MaxMarkdownDepth:
+			closeIdx := idx.bracketClose[i]
 			if closeIdx == -1 {
 				pending.WriteByte(c)
 				i++
@@ -615,7 +1057,7 @@ func tokenize(refs map[string]refDef, policy EgressPolicy, citations []Citation,
 			}
 			labelText := text[i+1 : closeIdx]
 			if closeIdx+1 < n && text[closeIdx+1] == '(' {
-				if url, title, hasTitle, next, ok := scanInlineDestination(text, closeIdx+2); ok {
+				if url, title, hasTitle, next, ok := idx.scanInlineDestination(closeIdx + 2); ok {
 					makeLink(labelText, url, title, hasTitle)
 					i = next
 				} else {
@@ -624,17 +1066,16 @@ func tokenize(refs map[string]refDef, policy EgressPolicy, citations []Citation,
 				}
 				break
 			}
-			refLabel, consumedTo := labelText, closeIdx+1
+			refLo, refHi, consumedTo := i+1, closeIdx, closeIdx+1
 			if closeIdx+1 < n && text[closeIdx+1] == '[' {
-				if r2 := matchBracket(text, closeIdx+1); r2 > 0 {
-					inner := text[closeIdx+2 : r2]
-					if strings.TrimSpace(inner) != "" {
-						refLabel = inner
+				if r2 := idx.bracketClose[closeIdx+1]; r2 > 0 {
+					if idx.nextNonWS[closeIdx+2] < r2 {
+						refLo, refHi = closeIdx+2, r2
 					}
 					consumedTo = r2 + 1
 				}
 			}
-			if found, ok := refs[normLabel(refLabel)]; ok {
+			if found, ok := lookupRefIdx(refs, maxRefLen, idx, refLo, refHi); ok {
 				makeLink(labelText, found.url, found.title, found.hasTitle)
 				i = consumedTo
 			} else {
@@ -689,7 +1130,7 @@ func tokenize(refs map[string]refDef, policy EgressPolicy, citations []Citation,
 				toks = append(toks, nodeToken(inline{kind: "soft"}))
 			}
 			i++
-		case (c == 'h' || c == 'w') && (i == 0 || mdIsWS(prevChar()) || strings.IndexByte("(*_~", prevChar()) >= 0):
+		case (c == 'h' || c == 'w') && depth < wire.MaxMarkdownDepth && (i == 0 || mdIsWS(prevChar()) || strings.IndexByte("(*_~", prevChar()) >= 0):
 			if node, next, ok := scanBareAutolink(policy, text, i); ok {
 				flush()
 				toks = append(toks, nodeToken(node))
@@ -707,18 +1148,94 @@ func tokenize(refs map[string]refDef, policy EgressPolicy, citations []Citation,
 	return toks
 }
 
+func delimBucket(ch byte, canOpen bool, count int) int {
+	ci := 0
+	if ch == '_' {
+		ci = 1
+	} else if ch == '~' {
+		ci = 2
+	}
+	oi := 0
+	if canOpen {
+		oi = 1
+	}
+	return (ci*2+oi)*3 + (count % 3)
+}
+
 func processEmphasis(toks []*mdToken) []inline {
-	closerIdx := 0
-	for closerIdx < len(toks) {
-		closer := toks[closerIdx]
-		if !(closer.isDelim && closer.canClose && closer.active && closer.count > 0) {
-			closerIdx++
+	m := len(toks)
+	if m == 0 {
+		return nil
+	}
+	// Work nodes sit in toks; extra nodes for wrapped/leftover fragments append at the tail.
+	nodes := make([]*mdToken, m, m+m/2)
+	copy(nodes, toks)
+	allPrev := make([]int, m, m+m/2)
+	allNext := make([]int, m, m+m/2)
+	dPrev := make([]int, m)
+	dNext := make([]int, m)
+	delimAlive := make([]bool, m)
+	allHead := 0
+	dHead := -1
+	dTail := -1
+
+	for i := range m {
+		allPrev[i] = i - 1
+		if i+1 < m {
+			allNext[i] = i + 1
+		} else {
+			allNext[i] = -1
+		}
+		dPrev[i] = -1
+		dNext[i] = -1
+		t := nodes[i]
+		if t.isDelim && t.active && t.count > 0 {
+			delimAlive[i] = true
+			if dHead < 0 {
+				dHead = i
+			} else {
+				dNext[dTail] = i
+				dPrev[i] = dTail
+			}
+			dTail = i
+		}
+	}
+
+	var openersBottom [18]int
+	for i := range openersBottom {
+		openersBottom[i] = -1
+	}
+
+	unlinkDelim := func(k int) {
+		delimAlive[k] = false
+		p, nx := dPrev[k], dNext[k]
+		if p >= 0 {
+			dNext[p] = nx
+		} else if dHead == k {
+			dHead = nx
+		}
+		if nx >= 0 {
+			dPrev[nx] = p
+		} else if dTail == k {
+			dTail = p
+		}
+		dPrev[k] = -1
+		dNext[k] = -1
+	}
+
+	closerIdx := dHead
+	for closerIdx >= 0 {
+		closer := nodes[closerIdx]
+		if !closer.canClose || !closer.active || closer.count <= 0 {
+			closerIdx = dNext[closerIdx]
 			continue
 		}
+		bucket := delimBucket(closer.ch, closer.canOpen, closer.count)
+		bottom := openersBottom[bucket]
 		found := -1
-		for openerIdx := closerIdx - 1; openerIdx >= 0; openerIdx-- {
-			o := toks[openerIdx]
-			if !(o.isDelim && o.ch == closer.ch && o.canOpen && o.active && o.count > 0) {
+		for openerIdx := dPrev[closerIdx]; openerIdx >= 0 && openerIdx != bottom; openerIdx = dPrev[openerIdx] {
+			o := nodes[openerIdx]
+			if o.ch != closer.ch || !o.canOpen || !o.active || o.count <= 0 {
 				continue
 			}
 			sumOK := true
@@ -731,21 +1248,25 @@ func processEmphasis(toks []*mdToken) []inline {
 			}
 		}
 		if found < 0 {
+			openersBottom[bucket] = dPrev[closerIdx]
+			nextC := dNext[closerIdx]
 			if !closer.canOpen {
 				closer.active = false
-				toks[closerIdx] = nodeToken(inline{kind: "text", text: strings.Repeat(string(closer.ch), closer.count)})
+				nodes[closerIdx] = nodeToken(inline{kind: "text", text: strings.Repeat(string(closer.ch), closer.count)})
+				unlinkDelim(closerIdx)
 			}
-			closerIdx++
+			closerIdx = nextC
 			continue
 		}
-		opener := toks[found]
+
+		opener := nodes[found]
 		useCount := 1
 		if closer.ch == '~' || (opener.count >= 2 && closer.count >= 2) {
 			useCount = 2
 		}
 		var inner []inline
-		for k := found + 1; k < closerIdx; k++ {
-			tk := toks[k]
+		for k := allNext[found]; k >= 0 && k != closerIdx; k = allNext[k] {
+			tk := nodes[k]
 			if !tk.isDelim {
 				inner = append(inner, tk.node)
 			} else if tk.count > 0 {
@@ -763,22 +1284,59 @@ func processEmphasis(toks []*mdToken) []inline {
 		}
 		opener.count -= useCount
 		closer.count -= useCount
-		rebuilt := make([]*mdToken, 0, len(toks))
-		rebuilt = append(rebuilt, toks[:found]...)
+
+		// Splice Delim list from `found` through `closerIdx`.
+		nextDelimAfter := dNext[closerIdx]
+		fallbackBottom := dPrev[found]
+		for dk := found; dk >= 0; {
+			nx := dNext[dk]
+			if delimAlive[dk] {
+				unlinkDelim(dk)
+			}
+			if dk == closerIdx {
+				break
+			}
+			dk = nx
+		}
+		for b := range openersBottom {
+			if openersBottom[b] >= 0 && !delimAlive[openersBottom[b]] {
+				openersBottom[b] = fallbackBottom
+			}
+		}
+
+		// Splice all-nodes list between allPrev[found] and allNext[closerIdx].
+		before := allPrev[found]
+		after := allNext[closerIdx]
+		appendAll := func(prevID int, tok *mdToken) int {
+			id := len(nodes)
+			nodes = append(nodes, tok)
+			allPrev = append(allPrev, prevID)
+			allNext = append(allNext, -1)
+			if prevID >= 0 {
+				allNext[prevID] = id
+			} else {
+				allHead = id
+			}
+			return id
+		}
+		curPrev := before
 		if opener.count > 0 {
-			rebuilt = append(rebuilt, nodeToken(inline{kind: "text", text: strings.Repeat(string(opener.ch), opener.count)}))
+			curPrev = appendAll(curPrev, nodeToken(inline{kind: "text", text: strings.Repeat(string(opener.ch), opener.count)}))
 		}
-		rebuilt = append(rebuilt, nodeToken(wrapped))
+		curPrev = appendAll(curPrev, nodeToken(wrapped))
 		if closer.count > 0 {
-			rebuilt = append(rebuilt, nodeToken(inline{kind: "text", text: strings.Repeat(string(closer.ch), closer.count)}))
+			curPrev = appendAll(curPrev, nodeToken(inline{kind: "text", text: strings.Repeat(string(closer.ch), closer.count)}))
 		}
-		rebuilt = append(rebuilt, toks[closerIdx+1:]...)
-		toks = rebuilt
-		closerIdx = found
+		allNext[curPrev] = after
+		if after >= 0 {
+			allPrev[after] = curPrev
+		}
+		closerIdx = nextDelimAfter
 	}
 
 	var result []inline
-	for _, t := range toks {
+	for k := allHead; k >= 0; k = allNext[k] {
+		t := nodes[k]
 		if !t.isDelim {
 			result = append(result, t.node)
 		} else if t.count > 0 {
@@ -789,7 +1347,11 @@ func processEmphasis(toks []*mdToken) []inline {
 }
 
 func parseInlines(refs map[string]refDef, policy EgressPolicy, citations []Citation, text string) []inline {
-	return processEmphasis(tokenize(refs, policy, citations, text))
+	return parseInlinesDepth(refs, policy, citations, text, 0)
+}
+
+func parseInlinesDepth(refs map[string]refDef, policy EgressPolicy, citations []Citation, text string, depth int) []inline {
+	return processEmphasis(tokenizeDepth(refs, policy, citations, text, depth))
 }
 
 func renderInlineText(refs map[string]refDef, policy EgressPolicy, citations []Citation, text string) string {
@@ -1007,6 +1569,10 @@ func splitWSFirst(s string) string {
 }
 
 func parseBlocks(lines []string) []mdBlock {
+	return parseBlocksDepth(lines, 0)
+}
+
+func parseBlocksDepth(lines []string, depth int) []mdBlock {
 	var blocks []mdBlock
 	n := len(lines)
 	i := 0
@@ -1080,7 +1646,14 @@ func parseBlocks(lines []string) []mdBlock {
 				inner = append(inner, ln)
 				j++
 			}
-			blocks = append(blocks, mdBlock{kind: "blockquote", blocks: parseBlocks(inner)})
+			if depth >= wire.MaxMarkdownDepth {
+				text := strings.TrimSpace(strings.Join(inner, "\n"))
+				if text != "" {
+					blocks = append(blocks, mdBlock{kind: "paragraph", text: text})
+				}
+			} else {
+				blocks = append(blocks, mdBlock{kind: "blockquote", blocks: parseBlocksDepth(inner, depth+1)})
+			}
 			i = j
 		case tableAhead(lines, i):
 			headers := splitTableRow(line)
@@ -1094,9 +1667,14 @@ func parseBlocks(lines []string) []mdBlock {
 			blocks = append(blocks, mdBlock{kind: "table", headers: headers, aligns: aligns, rows: rows})
 			i = j
 		case isListMarker(trimmedStart):
-			listBlock, next := parseList(lines, i)
-			blocks = append(blocks, listBlock)
-			i = next
+			if depth >= wire.MaxMarkdownDepth {
+				blocks = append(blocks, mdBlock{kind: "paragraph", text: strings.TrimSpace(trimmedStart)})
+				i++
+			} else {
+				listBlock, next := parseListDepth(lines, i, depth+1)
+				blocks = append(blocks, listBlock)
+				i = next
+			}
 		default:
 			var para []string
 			j := i
@@ -1148,6 +1726,10 @@ func tableAhead(lines []string, i int) bool {
 }
 
 func parseList(lines []string, start int) (mdBlock, int) {
+	return parseListDepth(lines, start, 1)
+}
+
+func parseListDepth(lines []string, start int, depth int) (mdBlock, int) {
 	n := len(lines)
 	first := strings.TrimLeft(lines[start], " \t")
 	ordered := mdIsDigit(first[0])
@@ -1235,7 +1817,7 @@ func parseList(lines []string, start int) (mdBlock, int) {
 					break
 				}
 			}
-			items = append(items, listItem{task: task, blocks: parseBlocks(itemLines)})
+			items = append(items, listItem{task: task, blocks: parseBlocksDepth(itemLines, depth)})
 		default:
 			go_ = false
 		}

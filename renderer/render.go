@@ -130,6 +130,13 @@ type renderer struct {
 	// has. Sticky like a bufio.Writer's error, for the same reason — a check at
 	// every one of ~90 render functions would be a check somebody forgets.
 	err error
+	// §21 per-render recursion depth, expanded fragment counters, active fragment
+	// cycle stack and cumulative Skeleton row count.
+	depth         int
+	idPrefix      string
+	expanding     map[string]bool
+	expandedNodes int
+	skeletonRows  int
 }
 
 // note records a resolution error, first one wins. Nil is the ordinary case and
@@ -404,6 +411,36 @@ func withTooltipDescribedBy(hintID string, attrs []attr) []attr {
 // node is marked as an island, the boundary wrapper around it (whose children
 // are exactly this node's static HTML, so client hydration is mismatch-free).
 func (r *renderer) renderNode(node wire.Node) string {
+	rawID := node.ID
+	if r.idPrefix != "" && rawID != "" {
+		node.ID = r.idPrefix + "." + rawID
+	}
+	nextDepth := r.depth + 1
+	if nextDepth > wire.MaxNodeDepth {
+		return element("div", []attr{
+			{"id", node.ID},
+			{"data-fuaran-node-id", node.ID},
+			{"data-fuaran-depth-exceeded", strconv.Itoa(wire.MaxNodeDepth)},
+			{"class", "fuaran-depth-exceeded"},
+			{"role", "note"},
+		}, escapeText("[subtree omitted: nesting exceeds the wire limit MaxDepth = "+strconv.Itoa(wire.MaxNodeDepth)+"]"))
+	}
+	if len(r.expanding) > 0 {
+		r.expandedNodes++
+		if r.expandedNodes > wire.MaxNodes {
+			return element("div", []attr{
+				{"id", node.ID},
+				{"data-fuaran-node-id", node.ID},
+				{"data-fuaran-fragment-budget", "exceeded"},
+				{"class", "fuaran-depth-exceeded"},
+				{"role", "note"},
+			}, escapeText("[subtree omitted: expanded fragment budget exceeds MaxNodes = "+strconv.Itoa(wire.MaxNodes)+"]"))
+		}
+	}
+	prevDepth := r.depth
+	r.depth = nextDepth
+	defer func() { r.depth = prevDepth }()
+
 	// Phase 1535 — CONDITIONAL PRESENCE, before anything else is computed. A
 	// resolved false on the envelope's `visible` predicate emits NOTHING: no
 	// element, no placeholder, no aria-hidden, nothing in the layout and nothing
@@ -589,7 +626,7 @@ func (r *renderer) renderKind(node wire.Node, semanticAttrs []attr) string {
 	case "FragmentDecl":
 		return "" // zero-paint — the decl is a template, not visible output.
 	case "FragmentRef":
-		return r.fragmentRef(fields)
+		return r.fragmentRef(node.ID, fields)
 	case "Custom":
 		return r.custom(fields)
 	}
@@ -1198,11 +1235,26 @@ func (r *renderer) skeleton(fields map[string]wire.Value) string {
 	if v, ok := fields["rows"].(wire.Int); ok && v > 0 {
 		rows = int(v)
 	}
+	remaining := wire.MaxSkeletonRows - r.skeletonRows
+	if remaining < 0 {
+		remaining = 0
+	}
+	allowed := rows
+	truncated := false
+	if allowed > remaining {
+		allowed = remaining
+		truncated = true
+	}
+	r.skeletonRows += allowed
 	var body strings.Builder
-	for range rows {
+	for range allowed {
 		body.WriteString(element("div", []attr{{"class", "fuaran-skeleton-row"}}, ""))
 	}
-	return element("div", []attr{{"class", "fuaran-skeleton"}}, body.String())
+	attrs := []attr{{"class", "fuaran-skeleton"}}
+	if truncated {
+		attrs = append(attrs, attr{"data-fuaran-skeleton-truncated", "true"})
+	}
+	return element("div", attrs, body.String())
 }
 
 // renderIcon — Phase 821, the standalone icon-only display kind. The glyph
@@ -2963,18 +3015,44 @@ func (r *renderer) switchKind(fields map[string]wire.Value) string {
 	return ""
 }
 
-func (r *renderer) fragmentRef(fields map[string]wire.Value) string {
+func (r *renderer) fragmentRef(refID string, fields map[string]wire.Value) string {
 	name, ok := fields["name"].(wire.Str)
 	if !ok {
 		return ""
 	}
-	if body, found := r.fragments[string(name)]; found {
+	fragName := string(name)
+	if r.expanding[fragName] {
+		return textElement("div", []attr{
+			{"class", "fuaran-fragment-cycle-placeholder"},
+			{"data-fuaran-fragment-cycle", fragName},
+		}, "[fuaran:fragment cycle '"+fragName+"']")
+	}
+	if r.expandedNodes >= wire.MaxNodes {
+		return textElement("div", []attr{
+			{"class", "fuaran-depth-exceeded"},
+			{"data-fuaran-fragment-budget", "exceeded"},
+			{"role", "note"},
+		}, "[subtree omitted: expanded fragment budget exceeds MaxNodes = "+strconv.Itoa(wire.MaxNodes)+"]")
+	}
+	if body, found := r.fragments[fragName]; found {
+		if r.expanding == nil {
+			r.expanding = make(map[string]bool)
+		}
+		r.expanding[fragName] = true
+		prevPrefix := r.idPrefix
+		if refID != "" {
+			r.idPrefix = refID
+		}
+		defer func() {
+			delete(r.expanding, fragName)
+			r.idPrefix = prevPrefix
+		}()
 		return r.renderNode(body)
 	}
 	return textElement("div", []attr{
 		{"class", "fuaran-fragment-unresolved-placeholder"},
-		{"data-fuaran-fragment-unresolved", string(name)},
-	}, "[fuaran:fragment unresolved '"+string(name)+"']")
+		{"data-fuaran-fragment-unresolved", fragName},
+	}, "[fuaran:fragment unresolved '"+fragName+"']")
 }
 
 // custom is the identity-only placeholder (WIRE_FORMAT.md 25.7): the class

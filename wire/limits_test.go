@@ -209,3 +209,39 @@ func TestARefusedDecodeDoesNotPoisonTheNext(t *testing.T) {
 func mustFail(_ Node, err error) error { return err }
 
 func mustFailObj(_ Obj, err error) error { return err }
+
+func nestedShapeGroups(n int) string {
+	return `{"id":"sg","kind":{"$type":"Drawing","shapes":[` +
+		strings.Repeat(`{"$type":"Group","children":[`, n-1) +
+		`{"$type":"Circle","cx":10,"cy":10,"r":5,"style":{}}` +
+		strings.Repeat(`],"style":{}}`, n-1) +
+		`],"style":{},"viewBox":{"height":100,"minX":0,"minY":0,"width":100}}}`
+}
+
+func nestedLocalBindings(n int) string {
+	return `{"id":"lb","kind":{"$type":"Markdown","text":{"$type":"Bound","binding":` +
+		strings.Repeat(`{"$type":"Local","flushOn":{"$type":"OnBlur"},"format":"<closure>","initialFrom":`, n-1) +
+		`{"$type":"Static","value":"ok"}` +
+		strings.Repeat(`,"parse":"<closure>"}`, n-1) +
+		`}}}`
+}
+
+func TestAcceptsAndRefusesShapeGroupAtDepthBoundary(t *testing.T) {
+	if _, err := DecodeNode(nestedShapeGroups(MaxNodeDepth)); err != nil {
+		t.Fatalf("Shape.Group at MaxNodeDepth must decode: %v", err)
+	}
+	de := decodeErr(t, mustFail(DecodeNode(nestedShapeGroups(MaxNodeDepth+1))))
+	if de.Code != CodeLimitExceeded {
+		t.Fatalf("want %s, got %s (%s)", CodeLimitExceeded, de.Code, de.Message)
+	}
+}
+
+func TestAcceptsAndRefusesBindingChainAtDepthBoundary(t *testing.T) {
+	if _, err := DecodeNode(nestedLocalBindings(MaxNodeDepth)); err != nil {
+		t.Fatalf("Binding chain at MaxNodeDepth must decode: %v", err)
+	}
+	de := decodeErr(t, mustFail(DecodeNode(nestedLocalBindings(MaxNodeDepth+1))))
+	if de.Code != CodeLimitExceeded {
+		t.Fatalf("want %s, got %s (%s)", CodeLimitExceeded, de.Code, de.Message)
+	}
+}

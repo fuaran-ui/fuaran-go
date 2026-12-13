@@ -92,6 +92,7 @@
     },
     "laws/transformLaws": "covered",
     "lenient-accept": "covered",
+    "limits": "covered",
     "lowers-to": {
       "notApplicable": "this host carries no bounded program core for actions to lower onto (§30)"
     },

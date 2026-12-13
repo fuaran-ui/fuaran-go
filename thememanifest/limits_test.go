@@ -9,9 +9,12 @@ package thememanifest
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/fuaran-ui/fuaran-go/internal/corpusroot"
 	"github.com/fuaran-ui/fuaran-go/wire"
 )
 
@@ -127,4 +130,45 @@ func TestDocumentBytesAreUTF8BytesNotCodePoints(t *testing.T) {
 	}
 	_, err := Decode(doc)
 	requireLimitExceeded(t, "astral document bytes", err, "MaxDocumentBytes")
+}
+
+func TestWalkTokensEnforcesMaxJSONDepthDirectlyOnInMemoryTree(t *testing.T) {
+	deep := map[string]any{"$type": "color", "$value": "#000000"}
+	for range wire.MaxJSONDepth {
+		deep = map[string]any{"t": deep}
+	}
+	_, err := ofJSONChecked(deep)
+	requireLimitExceeded(t, "direct deep map", err, "MaxJSONDepth")
+
+	atMax := map[string]any{"$type": "color", "$value": "#000000"}
+	for range wire.MaxJSONDepth - 1 {
+		atMax = map[string]any{"t": atMax}
+	}
+	if _, err := ofJSONChecked(atMax); err != nil {
+		t.Fatalf("in-memory tree at MaxJSONDepth must succeed: %v", err)
+	}
+}
+
+func TestThemeManifestLimitsCorpusFixtures(t *testing.T) {
+	root, err := corpusroot.Find()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if root == "" {
+		t.Skip("corpus not available")
+	}
+	readLimit := func(name string) string {
+		b, err := os.ReadFile(filepath.Join(root, "limits", name))
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		return string(b)
+	}
+	if _, err := Decode(readLimit("theme-manifest-at-max-depth.json")); err != nil {
+		t.Fatalf("theme-manifest-at-max-depth.json must decode: %v", err)
+	}
+	_, errOverManifest := Decode(readLimit("theme-manifest-over-max-depth.json"))
+	requireLimitExceeded(t, "theme-manifest-over-max-depth.json", errOverManifest, "MaxJSONDepth")
+	_, errOverJSON := Decode(readLimit("theme-json-over-max-depth.json"))
+	requireLimitExceeded(t, "theme-json-over-max-depth.json", errOverJSON, "MaxJSONDepth")
 }

@@ -3,6 +3,7 @@ package thememanifest
 import (
 	"encoding/json"
 	"sort"
+	"strconv"
 
 	"github.com/fuaran-ui/fuaran-go/wire"
 )
@@ -76,10 +77,17 @@ func numOr(v any, def float64) float64 {
 
 // ── DTCG token-tree walk ──────────────────────────────────────────────────────
 
-func walkTokens(prefix string, node any) []ManifestToken {
+func walkTokensChecked(prefix string, node any, depth int) ([]ManifestToken, error) {
 	obj, ok := asObj(node)
 	if !ok {
-		return nil
+		return nil, nil
+	}
+	if depth > wire.MaxJSONDepth {
+		return nil, &wire.DecodeError{
+			Code:    wire.CodeLimitExceeded,
+			Path:    "$",
+			Message: "DTCG token tree exceeds MaxJSONDepth = " + strconv.Itoa(wire.MaxJSONDepth),
+		}
 	}
 	if _, hasValue := obj["$value"]; hasValue {
 		var role *string
@@ -94,7 +102,7 @@ func walkTokens(prefix string, node any) []ManifestToken {
 			Value:       strOr(obj["$value"], ""),
 			Description: asStr(obj["$description"]),
 			Role:        role,
-		}}
+		}}, nil
 	}
 	var out []ManifestToken
 	for _, k := range sortedKeys(obj) {
@@ -105,9 +113,21 @@ func walkTokens(prefix string, node any) []ManifestToken {
 		if prefix != "" {
 			next = prefix + "." + k
 		}
-		out = append(out, walkTokens(next, obj[k])...)
+		children, err := walkTokensChecked(next, obj[k], depth+1)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, children...)
 	}
-	return out
+	return out, nil
+}
+
+func walkTokens(prefix string, node any) []ManifestToken {
+	tokens, err := walkTokensChecked(prefix, node, 1)
+	if err != nil {
+		return nil
+	}
+	return tokens
 }
 
 // ── roles + invariants ────────────────────────────────────────────────────────
@@ -197,11 +217,10 @@ func asArray(v any) []any {
 	return nil
 }
 
-// OfJSON builds a manifest from a parsed JSON value.
-func OfJSON(root any) ThemeManifest {
+func ofJSONChecked(root any) (ThemeManifest, error) {
 	obj, ok := asObj(root)
 	if !ok {
-		return EmptyManifest
+		return EmptyManifest, nil
 	}
 	if _, hasTokens := obj["tokens"]; hasTokens {
 		meta := AnonymousMeta
@@ -220,14 +239,31 @@ func OfJSON(root any) ThemeManifest {
 				invariants = append(invariants, inv)
 			}
 		}
+		tokens, err := walkTokensChecked("", obj["tokens"], 2)
+		if err != nil {
+			return EmptyManifest, err
+		}
 		return ThemeManifest{
 			Meta:       meta,
-			Tokens:     walkTokens("", obj["tokens"]),
+			Tokens:     tokens,
 			Roles:      roles,
 			Invariants: invariants,
-		}
+		}, nil
 	}
-	return ThemeManifest{Meta: AnonymousMeta, Tokens: walkTokens("", root)}
+	tokens, err := walkTokensChecked("", root, 1)
+	if err != nil {
+		return EmptyManifest, err
+	}
+	return ThemeManifest{Meta: AnonymousMeta, Tokens: tokens}, nil
+}
+
+// OfJSON builds a manifest from a parsed JSON value.
+func OfJSON(root any) ThemeManifest {
+	m, err := ofJSONChecked(root)
+	if err != nil {
+		return EmptyManifest
+	}
+	return m
 }
 
 // Decode decodes a manifest from JSON; returns an error on a parse failure or a
@@ -250,5 +286,5 @@ func Decode(jsonStr string) (ThemeManifest, error) {
 	if err != nil {
 		return EmptyManifest, err
 	}
-	return OfJSON(root), nil
+	return ofJSONChecked(root)
 }

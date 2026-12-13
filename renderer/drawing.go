@@ -221,6 +221,13 @@ func (r *renderer) drawClose(style wire.Value, element string) string {
 }
 
 func (r *renderer) drawShape(sh wire.Value) string {
+	return r.drawShapeDepth(sh, 1)
+}
+
+func (r *renderer) drawShapeDepth(sh wire.Value, depth int) string {
+	if depth > wire.MaxNodeDepth {
+		return `<g class="fuaran-drawing-group fuaran-depth-exceeded" data-fuaran-drawing-depth="exceeded"/>`
+	}
 	shape, ok := sh.(wire.Obj)
 	if !ok {
 		return ""
@@ -232,7 +239,7 @@ func (r *renderer) drawShape(sh wire.Value) string {
 		var inner strings.Builder
 		if children, ok := f["children"].(wire.Arr); ok {
 			for _, c := range children {
-				inner.WriteString(r.drawShape(c))
+				inner.WriteString(r.drawShapeDepth(c, depth+1))
 			}
 		}
 		return `<g class="fuaran-drawing-group"` + r.drawStyleAttrs(style, false) + `>` +

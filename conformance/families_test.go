@@ -103,6 +103,7 @@ var hostCorpusFamilies = map[string]any{
 	"lowers-to":                      familyNotApplicable("this host carries no bounded program core for actions to lower onto (§30)"),
 	"repair":                         familyPending("this host has no §28 repair function yet"),
 	"stored-emissions":               familyPending("this host's suite does not yet run the stored-emission fixtures"),
+	"limits":                         "covered", // wire/limits_test.go, thememanifest/limits_test.go, renderer/limits_test.go & conformance/render_test.go
 	"validate":                       "covered", // conformance/validate_test.go
 }
 
