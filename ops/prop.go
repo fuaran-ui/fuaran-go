@@ -32,6 +32,7 @@ var (
 	weightSet         = nameSet(wire.StyleWeights())
 	emphasisSet       = nameSet(wire.EmphasisLevels())
 	orientationSet    = nameSet(wire.Orientations())
+	boxRoleSet        = nameSet(wire.BoxRoles())
 	badgeVariantSet   = nameSet(wire.BadgeVariants())
 	headingVariantSet = nameSet(wire.HeadingVariants())
 	trendPolaritySet  = nameSet(wire.TrendPolarities())
@@ -188,6 +189,7 @@ var (
 	coerceWeight         = coerceEnum(weightSet, wire.StyleWeights())
 	coerceEmphasisEnum   = coerceEnum(emphasisSet, wire.EmphasisLevels())
 	coerceOrientation    = coerceEnum(orientationSet, wire.Orientations())
+	coerceBoxRole        = coerceEnum(boxRoleSet, wire.BoxRoles())
 	coerceBadgeVariant   = coerceEnum(badgeVariantSet, wire.BadgeVariants())
 	coerceHeadingVariant = coerceEnum(headingVariantSet, wire.HeadingVariants())
 	coerceTrendPolarity  = coerceEnum(trendPolaritySet, wire.TrendPolarities())
@@ -248,6 +250,10 @@ var propFields = map[string]map[string]fieldEntry{
 	},
 	"Skeleton": {
 		"Rows": {wireKey: "rows", coerce: coerceSkeletonRows},
+	},
+	"Divider": {
+		"Label":       {wireKey: "label", coerce: coerceTextSource},
+		"Orientation": {wireKey: "orientation", coerce: coerceOrientation},
 	},
 	// Phase 821 — the standalone Icon display kind's field surface.
 	"Icon": {
@@ -387,6 +393,12 @@ func updateBox(field string, value wire.Value, kind wire.Obj) fieldOutcome {
 	}
 
 	switch {
+	case field == "Role":
+		result := coerceBoxRole(value)
+		if !result.ok {
+			return fieldOutcome{tag: outcomeTypeMismatch, detail: result.detail}
+		}
+		return fieldOutcome{tag: outcomeUpdated, kind: withKindField(kind, "role", result.value)}
 	case field == "Heading":
 		result := coerceTextSource(value)
 		if !result.ok {

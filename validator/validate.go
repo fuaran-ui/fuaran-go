@@ -63,6 +63,7 @@ func ValidateNode(node wire.Node) []Finding {
 		node = wire.WithoutKept(node, kept)
 	}
 	walk(node, "$", &findings, seen)
+	checkMainLandmarks(node, "$", &findings)
 	checkFilterEdges(node, &findings)
 	reportKeptMembers(kept, &findings)
 	return findings
@@ -1256,4 +1257,89 @@ func checkDrawingHandles(nodeID string, kind wire.Obj, path string, findings *[]
 			})
 		}
 	}
+}
+
+func isNodeStaticallyHidden(node wire.Node) bool {
+	if vis, hasVis := node.Extras["visible"]; hasVis {
+		if b, ok := vis.(wire.Bool); ok && !bool(b) {
+			return true
+		}
+		if obj, ok := vis.(wire.Obj); ok && obj.Tag == "Static" {
+			if b, ok := obj.Fields["value"].(wire.Bool); ok && !bool(b) {
+				return true
+			}
+		}
+	}
+	if a11y, ok := node.Extras["accessibility"].(wire.Obj); ok {
+		if hid, hasHid := a11y.Fields["hidden"]; hasHid {
+			if b, ok := hid.(wire.Bool); ok && bool(b) {
+				return true
+			}
+			if obj, ok := hid.(wire.Obj); ok && obj.Tag == "Static" {
+				if b, ok := obj.Fields["value"].(wire.Bool); ok && bool(b) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// checkMainLandmarks enforces FUARAN199 (Error, Phase 3159 / D78): at most one
+// statically non-hidden Box with role="Main" per document/Mount scope, and no nested Main.
+func checkMainLandmarks(root wire.Node, path string, findings *[]Finding) {
+	var walkScope func(n wire.Node, p string, firstMainID *string, hiddenDepth int, activeMainID string)
+	walkScope = func(n wire.Node, p string, firstMainID *string, hiddenDepth int, activeMainID string) {
+		selfHidden := isNodeStaticallyHidden(n)
+		effectivelyHidden := hiddenDepth > 0 || selfHidden
+		role, _ := n.Kind.Fields["role"].(wire.Str)
+		isNonHiddenMain := !effectivelyHidden && n.Kind.Tag == "Box" && string(role) == "Main"
+		if isNonHiddenMain {
+			if activeMainID != "" {
+				*findings = append(*findings, Finding{
+					Code: "FUARAN199",
+					Path: p + ".kind.role",
+					Message: fmt.Sprintf(
+						"node '%s' declares BoxRole.Main which is nested inside ancestor main landmark '%s' "+
+							"— a document/mount scope may contain at most one statically non-hidden main landmark "+
+							"and it must not nest inside another main landmark (Phase 3159)",
+						n.ID, activeMainID),
+					Severity: SeverityError,
+				})
+			} else if *firstMainID != "" {
+				*findings = append(*findings, Finding{
+					Code: "FUARAN199",
+					Path: p + ".kind.role",
+					Message: fmt.Sprintf(
+						"node '%s' declares BoxRole.Main which duplicates main landmark '%s' "+
+							"— a document/mount scope may contain at most one statically non-hidden main landmark "+
+							"and it must not nest inside another main landmark (Phase 3159)",
+						n.ID, *firstMainID),
+					Severity: SeverityError,
+				})
+			} else {
+				*firstMainID = n.ID
+			}
+		}
+
+		nextHidden := hiddenDepth
+		if selfHidden {
+			nextHidden++
+		}
+		nextActive := activeMainID
+		if isNonHiddenMain {
+			nextActive = n.ID
+		}
+		for _, slot := range childSlots(n) {
+			cp := p + slot.JSONPath()
+			if n.Kind.Tag == "Mount" && len(slot.Path()) >= 2 && slot.Path()[0] == "kind" && slot.Path()[1] == "inputs" {
+				nestedFirst := ""
+				walkScope(slot.Node, cp, &nestedFirst, 0, "")
+			} else {
+				walkScope(slot.Node, cp, firstMainID, nextHidden, nextActive)
+			}
+		}
+	}
+	firstMain := ""
+	walkScope(root, path, &firstMain, 0, "")
 }

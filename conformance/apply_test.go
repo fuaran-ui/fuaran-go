@@ -21,17 +21,17 @@ const (
 
 func dashRoot(children ...string) string {
 	return `{"id":"root","kind":{"$type":"Box","children":[` + strings.Join(children, ",") +
-		`],"layout":{"$type":"Auto"},"role":"Dashboard"}}`
+		`],"layout":{"$type":"Auto"},"role":"Section"}}`
 }
 
 func stack1(children ...string) string {
 	return `{"id":"stack-1","kind":{"$type":"Box","children":[` + strings.Join(children, ",") +
-		`],"layout":{"$type":"Flex","direction":"Vertical"},"role":"Group"}}`
+		`],"layout":{"$type":"Flex","direction":"Vertical"}}}`
 }
 
 func card1(children ...string) string {
 	return `{"id":"card-1","kind":{"$type":"Box","children":[` + strings.Join(children, ",") +
-		`],"layout":{"$type":"Flex","direction":"Vertical"},"role":"Card"}}`
+		`],"layout":{"$type":"Flex","direction":"Vertical"},"role":"Section"},"style":{"appearance":"Outline","surface":"Region"}}`
 }
 
 // withNodeExtra appends an extras section (style / state) to a node's JSON.

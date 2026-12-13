@@ -16,8 +16,8 @@ const referenceWire = `{"id":"rosetta-root","kind":{"$type":"Box","children":[{"
 	`"kind":{"$type":"Metric","label":"Revenue","value":{"$type":"Static","value":42.5}}},` +
 	`{"id":"rosetta-m-c","kind":{"$type":"Metric","label":"Churn %","value":` +
 	`{"$type":"Static","value":12.4}}}],"layout":{"$type":"Flex","direction":"Horizontal",` +
-	`"wrap":true},"role":"Group"}}],"heading":"Revenue snapshot","layout":` +
-	`{"$type":"Flex","direction":"Vertical"},"role":"Dashboard"}}`
+	`"wrap":true}}}],"heading":"Revenue snapshot","layout":` +
+	`{"$type":"Flex","direction":"Vertical"},"role":"Section"}}`
 
 const defaultHoles = `{"labelA":"Signups","valueA":1280,"labelB":"Revenue","valueB":42.5,"labelC":"Churn %","valueC":12.4}`
 

@@ -15,6 +15,7 @@ type kindArms interface {
 	armCustom(w *walkState, obj map[string]any, path string) Obj
 	armDataGrid(w *walkState, obj map[string]any, path string) Obj
 	armDisclosure(w *walkState, obj map[string]any, path string) Obj
+	armDivider(w *walkState, obj map[string]any, path string) Obj
 	armDrawing(w *walkState, obj map[string]any, path string) Obj
 	armEmbed(w *walkState, obj map[string]any, path string) Obj
 	armErrorBoundary(w *walkState, obj map[string]any, path string) Obj
@@ -90,6 +91,10 @@ func (tableArms) armDataGrid(w *walkState, obj map[string]any, path string) Obj 
 
 func (tableArms) armDisclosure(w *walkState, obj map[string]any, path string) Obj {
 	return decodeKindByTable(w, obj, path, &idl.KindDisclosure)
+}
+
+func (tableArms) armDivider(w *walkState, obj map[string]any, path string) Obj {
+	return decodeKindByTable(w, obj, path, &idl.KindDivider)
 }
 
 func (tableArms) armDrawing(w *walkState, obj map[string]any, path string) Obj {
@@ -253,6 +258,8 @@ func dispatchKindArm(a kindArms, w *walkState, tag string, obj map[string]any, p
 		return a.armDataGrid(w, obj, path)
 	case "Disclosure":
 		return a.armDisclosure(w, obj, path)
+	case "Divider":
+		return a.armDivider(w, obj, path)
 	case "Drawing":
 		return a.armDrawing(w, obj, path)
 	case "Embed":
