@@ -84,3 +84,18 @@ func TestADeclaredDirectionWinsInsideAnOppositeOne(t *testing.T) {
 			"an undeclared node must emit none:\n%s", html)
 	}
 }
+
+func TestAppearanceAndSurfaceClassEmission(t *testing.T) {
+	html := renderCorpusNode(t, "style-appearance-surface-1")
+	want := `class="fuaran-kind-markdown fuaran-node fuaran-tone-default fuaran-weight-standard fuaran-emphasis-normal fuaran-appearance-outline fuaran-surface-region"`
+	if !strings.Contains(html, want) {
+		t.Errorf("expected non-Auto Appearance + SurfaceRole classes in order:\ngot:  %s\nwant substring: %s", html, want)
+	}
+	btnHtml := renderCorpusNode(t, "button-plain-compact-1")
+	if !strings.Contains(btnHtml, "fuaran-kind-button") ||
+		!strings.Contains(btnHtml, "fuaran-weight-compact") ||
+		!strings.Contains(btnHtml, "fuaran-appearance-plain") ||
+		!strings.Contains(btnHtml, "<button") {
+		t.Errorf("button-plain-compact-1 lost wrapper classes or <button> element:\n%s", btnHtml)
+	}
+}

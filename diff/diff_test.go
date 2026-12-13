@@ -204,9 +204,9 @@ func TestStyleOnlyChangeIsOneStyleEdit(t *testing.T) {
 		},
 		{
 			name:   "every member moves",
-			before: styledCard("", `{"direction":"ltr","emphasis":"Loud","role":"Data","tone":"Success","voice":"Display","weight":"Spacious"}`),
-			after:  styledCard("", `{"direction":"rtl","emphasis":"Quiet","role":"Caption","tone":"Info","voice":"Structural","weight":"Compact"}`),
-			want:   `{"$type":"UpdateStyle","style":{"direction":"rtl","emphasis":"Quiet","role":"Caption","tone":"Info","voice":"Structural","weight":"Compact"},"target":"m"}`,
+			before: styledCard("", `{"appearance":"Subtle","direction":"ltr","emphasis":"Loud","role":"Data","surface":"Sunken","tone":"Success","voice":"Display","weight":"Spacious"}`),
+			after:  styledCard("", `{"appearance":"Outline","direction":"rtl","emphasis":"Quiet","role":"Caption","surface":"Region","tone":"Info","voice":"Structural","weight":"Compact"}`),
+			want:   `{"$type":"UpdateStyle","style":{"appearance":"Outline","direction":"rtl","emphasis":"Quiet","role":"Caption","surface":"Region","tone":"Info","voice":"Structural","weight":"Compact"},"target":"m"}`,
 		},
 		{
 			name:   "back to the absent slot",

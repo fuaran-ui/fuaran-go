@@ -285,6 +285,19 @@ func TestPatchStyle(t *testing.T) {
 		}
 	})
 
+	t.Run("patches appearance and surface orthogonally and normalises Auto back to absent", func(t *testing.T) {
+		after := apply(t, patch(t, `{"appearance":"Outline","surface":"Region"}`), mustDecode(t, styled))
+		got := mustEncode(t, after)
+		want := `{"id":"m","kind":{"$type":"Markdown","text":"x"},"style":{"appearance":"Outline","surface":"Region","tone":"Info","weight":"Spacious"}}`
+		if got != want {
+			t.Errorf("got  %s\nwant %s", got, want)
+		}
+		cleared := apply(t, patch(t, `{"appearance":"Auto","surface":"Auto","tone":"Default","weight":"Standard"}`), after)
+		if got2 := mustEncode(t, cleared); got2 != markdownOf("m", "x") {
+			t.Errorf("cleared = %s, want %s", got2, markdownOf("m", "x"))
+		}
+	})
+
 	t.Run("patches of different fields commute", func(t *testing.T) {
 		a, b := patch(t, `{"tone":"Brand"}`), patch(t, `{"voice":"Display"}`)
 		base := mustDecode(t, styled)

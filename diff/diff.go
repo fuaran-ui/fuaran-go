@@ -24,7 +24,7 @@
 // reference engine's rule since Phase 2291, and Phase 2527): when a matched node
 // differs from its counterpart in those and nothing else of its own, the diff
 // emits their edits instead of the replace — PatchStyle naming exactly the
-// members that moved, the whole-record UpdateStyle only when all six did, then
+// members that moved, the whole-record UpdateStyle only when all eight did, then
 // UpdateAccessibility and UpdateTooltip — and a layout node's children are then
 // recursed as usual. Every host's diff records these edits as the same ops, so
 // two restyles of different members of one node carry disjoint member sets
