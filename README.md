@@ -25,7 +25,7 @@ tree := wire.Node{
 	Kind: wire.Obj{Tag: "Box", Fields: map[string]wire.Value{
 		"children": wire.Arr{
 			wire.Node{ID: "title", Kind: wire.Obj{Tag: "Heading", Fields: map[string]wire.Value{
-				"level": wire.Int(2), "text": wire.Str("Channel performance"), "variant": wire.Str("Standard"),
+				"level": wire.Int(2), "text": wire.Str("Channel performance"),
 			}}},
 		},
 		"layout": wire.Obj{Tag: "Auto"},

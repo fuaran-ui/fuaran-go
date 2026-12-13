@@ -24,12 +24,9 @@ import (
 // by enum name (decode-only; never encoded). idl.json declares no alias rows,
 // so this is hand data — faithful same-concept mappings only.
 var enumAliases = map[string]map[string]string{
-	"ToneVariant":    toneAliases,
-	"Emphasis":       emphasisAliases,
-	"Orientation":    orientationAliases,
-	"BadgeVariant":   badgeVariantAliases,
-	"ButtonVariant":  buttonVariantAliases,
-	"HeadingVariant": headingVariantAliases,
+	"ToneVariant": toneAliases,
+	"Emphasis":    emphasisAliases,
+	"Orientation": orientationAliases,
 }
 
 var (

@@ -557,7 +557,7 @@ func (r *renderer) renderKind(node wire.Node, semanticAttrs []attr) string {
 	case "ScrollArea":
 		return r.scrollArea(fields)
 	case "Heading":
-		return r.heading(fields)
+		return r.heading(node, fields)
 	case "Markdown":
 		return r.markdown(fields)
 	case "Text":
@@ -565,23 +565,23 @@ func (r *renderer) renderKind(node wire.Node, semanticAttrs []attr) string {
 	case "Metric":
 		return r.metric(node, fields)
 	case "Fact":
-		return r.fact(fields)
+		return r.fact(node, fields)
 	case "Badge":
-		return r.badge(fields)
+		return r.badge(node, fields)
 	case "Callout":
-		return r.callout(fields)
+		return r.callout(node, fields)
 	case "Progress":
 		return r.progress(node, fields)
 	case "Skeleton":
 		return r.skeleton(fields)
 	case "Icon":
-		return renderIcon(fields)
+		return renderIcon(node, fields)
 	case "Divider":
 		return r.divider(fields)
 	case "Sparkline":
 		return r.sparkline(fields)
 	case "LabelValueRow":
-		return r.labelValueRow(fields)
+		return r.labelValueRow(node, fields)
 	case "Link":
 		return r.link(fields, semanticAttrs)
 	case "Image":
@@ -595,7 +595,7 @@ func (r *renderer) renderKind(node wire.Node, semanticAttrs []attr) string {
 	case "List":
 		return r.list(fields)
 	case "Toast":
-		return r.toast(fields)
+		return r.toast(node, fields)
 	case "CodeBlock":
 		return r.codeBlock(fields)
 	case "Math":
@@ -603,7 +603,7 @@ func (r *renderer) renderKind(node wire.Node, semanticAttrs []attr) string {
 	case "Drawing":
 		return r.drawing(fields)
 	case "Button":
-		return r.button(fields, semanticAttrs)
+		return r.button(node, fields, semanticAttrs)
 	case "Select":
 		return r.selectControl(fields)
 	case "Form":
@@ -991,15 +991,15 @@ func (r *renderer) scrollArea(fields map[string]wire.Value) string {
 
 // ── Displays ────────────────────────────────────────────────────────────────
 
-func (r *renderer) heading(fields map[string]wire.Value) string {
+func (r *renderer) heading(node wire.Node, fields map[string]wire.Value) string {
 	suffix := ""
-	if v, ok := fields["variant"].(wire.Str); ok {
+	if v, ok := styleOf(node).Fields["role"].(wire.Str); ok {
 		switch v {
 		case "Eyebrow":
 			suffix = " fuaran-heading-eyebrow"
 		case "Caption":
 			suffix = " fuaran-heading-caption"
-		case "Lead":
+		case "Lede":
 			suffix = " fuaran-heading-lead"
 		}
 	}
@@ -1062,7 +1062,7 @@ func (r *renderer) metric(node wire.Node, fields map[string]wire.Value) string {
 			return r.renderNode(loading)
 		}
 	}
-	tone := lowerEnum(fields["tone"], "Default")
+	tone := lowerEnum(styleOf(node).Fields["tone"], "Default")
 	valueText := metricValueText(fields, value)
 	var parts strings.Builder
 	parts.WriteString(textElement("div", []attr{{"class", "fuaran-metric-label"}}, r.text(fields["label"])))
@@ -1147,10 +1147,11 @@ func (r *renderer) metric(node wire.Node, fields map[string]wire.Value) string {
 // fact — the labeled TEXT fact tile ("Patient: Alice Smith"). Mirrors the
 // reference server renderer's markup: label + value (with optional icon span)
 // + optional help, tone class suffix, emphasis modifier.
-func (r *renderer) fact(fields map[string]wire.Value) string {
-	tone := lowerEnum(fields["tone"], "Default")
+func (r *renderer) fact(node wire.Node, fields map[string]wire.Value) string {
+	style := styleOf(node)
+	tone := lowerEnum(style.Fields["tone"], "Default")
 	emphasis := ""
-	if v, ok := fields["emphasis"].(wire.Bool); ok && bool(v) {
+	if v, ok := style.Fields["emphasis"].(wire.Str); ok && v == "Loud" {
 		emphasis = " fuaran-fact-emphasis"
 	}
 	var value strings.Builder
@@ -1186,13 +1187,16 @@ func (r *renderer) plainText(fields map[string]wire.Value) string {
 	return textElement("span", nil, r.text(fields["text"]))
 }
 
-func (r *renderer) badge(fields map[string]wire.Value) string {
-	variant := lowerEnum(fields["variant"], "Neutral")
+func (r *renderer) badge(node wire.Node, fields map[string]wire.Value) string {
+	variant := "neutral"
+	if t, ok := styleOf(node).Fields["tone"].(wire.Str); ok && t != "Default" && t != "Subdued" {
+		variant = strings.ToLower(string(t))
+	}
 	return textElement("span", []attr{{"class", "fuaran-badge fuaran-badge-" + variant}}, r.text(fields["label"]))
 }
 
-func (r *renderer) callout(fields map[string]wire.Value) string {
-	tone := lowerEnum(fields["tone"], "Default")
+func (r *renderer) callout(node wire.Node, fields map[string]wire.Value) string {
+	tone := lowerEnum(styleOf(node).Fields["tone"], "Default")
 	var parts strings.Builder
 	if heading, ok := fields["heading"]; ok {
 		parts.WriteString(textElement("div", []attr{{"class", "fuaran-callout-heading"}}, r.text(heading)))
@@ -1212,7 +1216,7 @@ func (r *renderer) progress(node wire.Node, fields map[string]wire.Value) string
 	if f, ok := numericValue(resolved); ok {
 		fraction = f
 	}
-	tone := lowerEnum(fields["tone"], "Default")
+	tone := lowerEnum(styleOf(node).Fields["tone"], "Default")
 	indeterminate := ""
 	if v, ok := fields["indeterminate"].(wire.Bool); ok && bool(v) {
 		indeterminate = " fuaran-progress-indeterminate"
@@ -1261,9 +1265,9 @@ func (r *renderer) skeleton(fields map[string]wire.Value) string {
 // hosts map it to glyphs); size + tone are modifier classes. A11y: decorative
 // (no label) emits `aria-hidden="true"`; labelled emits `role="img"` +
 // `aria-label`. Mirrors the reference SSR renderer byte-for-byte.
-func renderIcon(fields map[string]wire.Value) string {
+func renderIcon(node wire.Node, fields map[string]wire.Value) string {
 	size := lowerEnum(fields["size"], "Medium")
-	tone := lowerEnum(fields["tone"], "Default")
+	tone := lowerEnum(styleOf(node).Fields["tone"], "Default")
 	attrs := []attr{
 		{"class", "fuaran-icon fuaran-icon--" + size + " fuaran-icon-" + tone},
 		{"data-icon", strValue(fields["icon"])},
@@ -1303,9 +1307,9 @@ func (r *renderer) divider(fields map[string]wire.Value) string {
 	return element("div", attrs, textElement("span", []attr{{"class", "fuaran-divider-label"}}, r.text(label)))
 }
 
-func (r *renderer) labelValueRow(fields map[string]wire.Value) string {
+func (r *renderer) labelValueRow(node wire.Node, fields map[string]wire.Value) string {
 	emphasis := ""
-	if v, ok := fields["emphasis"].(wire.Bool); ok && bool(v) {
+	if v, ok := styleOf(node).Fields["emphasis"].(wire.Str); ok && v == "Loud" {
 		emphasis = " fuaran-label-value-row-emphasis"
 	}
 	value := r.scalarNumber(fields["value"])
@@ -2007,12 +2011,12 @@ func (r *renderer) list(fields map[string]wire.Value) string {
 
 // toast: the overlay render-fidelity contract's server half — always emitted;
 // closed = the hidden attribute; role="status" + aria-live="polite".
-func (r *renderer) toast(fields map[string]wire.Value) string {
+func (r *renderer) toast(node wire.Node, fields map[string]wire.Value) string {
 	isOpen := false
 	if v, ok := r.resolve(fields["open"]).(wire.Bool); ok {
 		isOpen = bool(v)
 	}
-	tone := lowerEnum(fields["tone"], "Default")
+	tone := lowerEnum(styleOf(node).Fields["tone"], "Default")
 	var parts strings.Builder
 	parts.WriteString(textElement("span", []attr{{"class", "fuaran-toast-message"}}, r.text(fields["message"])))
 	if d, ok := fields["dismissable"].(wire.Bool); ok && bool(d) {
@@ -2077,8 +2081,23 @@ func (r *renderer) math(fields map[string]wire.Value) string {
 
 // ── Inputs (inert — no dispatch server-side) ────────────────────────────────
 
-func (r *renderer) button(fields map[string]wire.Value, semanticAttrs []attr) string {
-	variant := lowerEnum(fields["variant"], "Primary")
+func buttonVariantClass(style wire.Obj) string {
+	appearance := strValue(style.Fields["appearance"])
+	tone := strValue(style.Fields["tone"])
+	if appearance == "Solid" {
+		if tone == "Critical" {
+			return "destructive"
+		}
+		return "primary"
+	}
+	if appearance == "Plain" {
+		return "tertiary"
+	}
+	return "secondary"
+}
+
+func (r *renderer) button(node wire.Node, fields map[string]wire.Value, semanticAttrs []attr) string {
+	variant := buttonVariantClass(styleOf(node))
 	attrs := []attr{{"class", "fuaran-button fuaran-button-" + variant}}
 	if tooltip, ok := fields["tooltip"]; ok {
 		attrs = append(attrs, attr{"title", r.text(tooltip)})

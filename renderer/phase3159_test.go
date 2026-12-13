@@ -58,3 +58,95 @@ func TestPhase3159BoxLandmarksAndDivider(t *testing.T) {
 		}
 	}
 }
+
+func TestD79RendererReadsNodeStyle(t *testing.T) {
+	cases := []struct {
+		raw      string
+		wantCls  string
+		wantGone string
+	}{
+		{
+			`{"id":"b1","kind":{"$type":"Badge","label":"Beta"},"style":{"tone":"Subdued"}}`,
+			"fuaran-badge-neutral",
+			"",
+		},
+		{
+			`{"id":"b2","kind":{"$type":"Badge","label":"Ok","variant":"Success"}}`,
+			"fuaran-badge-success",
+			"",
+		},
+		{
+			`{"id":"btn1","kind":{"$type":"Button","label":"Save","onClick":{"$type":"Dispatch"},"variant":"Primary"}}`,
+			"fuaran-button-primary",
+			"",
+		},
+		{
+			`{"id":"btn2","kind":{"$type":"Button","label":"Del","onClick":{"$type":"Dispatch"},"variant":"Danger"}}`,
+			"fuaran-button-destructive",
+			"",
+		},
+		{
+			`{"id":"btn3","kind":{"$type":"Button","label":"Go","onClick":{"$type":"Dispatch"}},"style":{"appearance":"Plain","tone":"Brand"}}`,
+			"fuaran-button-tertiary",
+			"",
+		},
+		{
+			`{"id":"h1","kind":{"$type":"Heading","level":2,"text":"Kicker","variant":"Eyebrow"}}`,
+			"fuaran-heading-eyebrow",
+			"",
+		},
+		{
+			`{"id":"h2","kind":{"$type":"Heading","level":2,"text":"Intro"},"style":{"role":"Lede"}}`,
+			"fuaran-heading-lead",
+			"",
+		},
+		{
+			`{"id":"m1","kind":{"$type":"Metric","label":"Rev","value":{"$type":"Static","value":1}},"style":{"tone":"Brand"}}`,
+			"fuaran-metric-brand",
+			"",
+		},
+		{
+			`{"id":"f1","kind":{"$type":"Fact","label":"K","value":"V"},"style":{"emphasis":"Loud","tone":"Warning"}}`,
+			"fuaran-fact-warning fuaran-fact-emphasis",
+			"",
+		},
+		{
+			`{"id":"l1","kind":{"$type":"LabelValueRow","label":"K","value":{"$type":"Static","value":1}},"style":{"emphasis":"Loud"}}`,
+			"fuaran-label-value-row-emphasis",
+			"",
+		},
+		{
+			`{"id":"c1","kind":{"$type":"Callout","body":"B"},"style":{"tone":"Critical"}}`,
+			"fuaran-callout-critical",
+			"",
+		},
+		{
+			`{"id":"t1","kind":{"$type":"Toast","message":"M","open":true},"style":{"tone":"Success"}}`,
+			"fuaran-toast-success",
+			"",
+		},
+		{
+			`{"id":"p1","kind":{"$type":"Progress","fraction":{"$type":"Static","value":0.5}},"style":{"tone":"Info"}}`,
+			"fuaran-progress-info",
+			"",
+		},
+		{
+			`{"id":"i1","kind":{"$type":"Icon","icon":"star"},"style":{"tone":"Brand"}}`,
+			"fuaran-icon-brand",
+			"",
+		},
+	}
+	for _, tc := range cases {
+		node, err := wire.DecodeNode(tc.raw)
+		if err != nil {
+			t.Fatalf("%s decode: %v", tc.raw, err)
+		}
+		html, err := RenderHTML(node, BindingSources{})
+		if err != nil {
+			t.Fatalf("%s render: %v", tc.raw, err)
+		}
+		if !strings.Contains(html, tc.wantCls) {
+			t.Fatalf("%s expected %q in:\n%s", tc.raw, tc.wantCls, html)
+		}
+	}
+}
