@@ -269,7 +269,7 @@ func TestPatchStyleRoundTrip(t *testing.T) {
 	for _, in := range []string{
 		`{"$type":"PatchStyle","style":{"tone":"Success","voice":"Display"},"target":"metric-1"}`,
 		`{"$type":"PatchStyle","style":{"tone":"Default"},"target":"metric-1"}`,
-		`{"$type":"PatchStyle","style":{"direction":"auto","emphasis":"Normal","role":"None","tone":"Default","voice":"Default","weight":"Standard"},"target":"metric-1"}`,
+		`{"$type":"PatchStyle","style":{"appearance":"Auto","direction":"auto","emphasis":"Normal","role":"None","surface":"Auto","tone":"Default","voice":"Default","weight":"Standard"},"target":"metric-1"}`,
 		`{"$type":"Batch","ops":[{"$type":"PatchStyle","style":{"weight":"Spacious"},"target":"a"}]}`,
 		`{"$type":"UpdateAccessibility","accessibility":{"describedBy":"h","role":"status"},"target":"a"}`,
 		`{"$type":"UpdateAccessibility","accessibility":{},"target":"a"}`,

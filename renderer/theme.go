@@ -154,6 +154,12 @@ func styleClass(style wire.Obj) string {
 	if voice, ok := style.Fields["voice"].(wire.Str); ok && voice != "Default" {
 		parts = append(parts, "fuaran-voice-"+strings.ToLower(string(voice)))
 	}
+	if appearance, ok := style.Fields["appearance"].(wire.Str); ok && appearance != "Auto" {
+		parts = append(parts, "fuaran-appearance-"+strings.ToLower(string(appearance)))
+	}
+	if surface, ok := style.Fields["surface"].(wire.Str); ok && surface != "Auto" {
+		parts = append(parts, "fuaran-surface-"+strings.ToLower(string(surface)))
+	}
 	return strings.Join(parts, " ")
 }
 

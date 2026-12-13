@@ -579,6 +579,8 @@ var (
 	dateTimeVariantCases = newCaseSet(idl.EnumDateTimeVariant.Cases...)
 	styleRoleCases       = newCaseSet(idl.EnumStyleRole.Cases...)
 	fontVoiceCases       = newCaseSet(idl.EnumFontVoice.Cases...)
+	appearanceCases      = newCaseSet(idl.EnumAppearance.Cases...)
+	surfaceRoleCases     = newCaseSet(idl.EnumSurfaceRole.Cases...)
 	liveRegionCases      = newCaseSet(idl.EnumLiveRegionKind.Cases...)
 	imageVariantCases    = newCaseSet(idl.EnumImageVariant.Cases...)
 	// Phase 1077 — §3.6.2. Three closed TOKEN vocabularies, never CSS values:
@@ -5210,6 +5212,12 @@ var styleMembers = []styleMember{
 	{"direction", func(w *walkState, raw any, path string) Value {
 		return Str(enumStr(raw, path, textDirectionCases, "direction", noAliases))
 	}, ""},
+	{"appearance", func(w *walkState, raw any, path string) Value {
+		return Str(enumStr(raw, path, appearanceCases, "appearance", noAliases))
+	}, ""},
+	{"surface", func(w *walkState, raw any, path string) Value {
+		return Str(enumStr(raw, path, surfaceRoleCases, "surface", noAliases))
+	}, ""},
 }
 
 // Each member's identity is its row's omit-at-default value (Phase 2330), so
@@ -5280,7 +5288,7 @@ func decodeStyleDelta(w *walkState, raw any, path string) Obj {
 			CodeWrongType,
 			path,
 			"a StyleDelta must name at least one field — an empty patch is not an edit",
-			"a StyleDelta naming at least one field (direction | emphasis | role | tone | voice | weight)",
+			"a StyleDelta naming at least one field (appearance | direction | emphasis | role | surface | tone | voice | weight)",
 		)
 	}
 	return Obj{Fields: fields}
