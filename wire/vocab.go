@@ -33,12 +33,6 @@ func Orientations() []string { return append([]string(nil), orientationCases.nam
 // BoxRoles returns the orthogonal BoxRole bare-enum vocabulary (Phase 3159 / D78).
 func BoxRoles() []string { return append([]string(nil), boxRoleCases.names...) }
 
-// BadgeVariants returns the BadgeVariant bare-enum vocabulary.
-func BadgeVariants() []string { return append([]string(nil), badgeVariantCases.names...) }
-
-// HeadingVariants returns the HeadingVariant bare-enum vocabulary.
-func HeadingVariants() []string { return append([]string(nil), headingVariantCases.names...) }
-
 // IconSizes returns the IconSize bare-enum vocabulary (Phase 821).
 func IconSizes() []string { return append([]string(nil), iconSizeCases.names...) }
 

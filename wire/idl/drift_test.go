@@ -68,7 +68,7 @@ func TestGeneratedMatchesCorpus(t *testing.T) {
 // one added enum case yields a different hash AND a different projection.
 func TestDriftCheckGoesRed(t *testing.T) {
 	src := corpusIDL(t)
-	moved := bytes.Replace(src, []byte(`"Neutral",`), []byte(`"Neutral", "ProbeCase",`), 1)
+	moved := bytes.Replace(src, []byte(`"Brand",`), []byte(`"Brand", "ProbeCase",`), 1)
 	if bytes.Equal(moved, src) {
 		t.Fatal("the probe edit did not apply — the falsifier is vacuous")
 	}

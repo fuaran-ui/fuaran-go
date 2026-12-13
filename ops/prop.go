@@ -27,15 +27,13 @@ var (
 	bindingSet    = nameSet(wire.BindingCases())
 	cellFormatSet = nameSet(wire.CellFormatCases())
 
-	toneSet           = nameSet(wire.ToneVariants())
-	iconSizeSet       = nameSet(wire.IconSizes())
-	weightSet         = nameSet(wire.StyleWeights())
-	emphasisSet       = nameSet(wire.EmphasisLevels())
-	orientationSet    = nameSet(wire.Orientations())
-	boxRoleSet        = nameSet(wire.BoxRoles())
-	badgeVariantSet   = nameSet(wire.BadgeVariants())
-	headingVariantSet = nameSet(wire.HeadingVariants())
-	trendPolaritySet  = nameSet(wire.TrendPolarities())
+	toneSet          = nameSet(wire.ToneVariants())
+	iconSizeSet      = nameSet(wire.IconSizes())
+	weightSet        = nameSet(wire.StyleWeights())
+	emphasisSet      = nameSet(wire.EmphasisLevels())
+	orientationSet   = nameSet(wire.Orientations())
+	boxRoleSet       = nameSet(wire.BoxRoles())
+	trendPolaritySet = nameSet(wire.TrendPolarities())
 
 	columnWidthSet = map[string]bool{"Auto": true, "Fixed": true, "Flex": true}
 )
@@ -184,15 +182,13 @@ type fieldEntry struct {
 }
 
 var (
-	coerceTone           = coerceEnum(toneSet, wire.ToneVariants())
-	coerceIconSize       = coerceEnum(iconSizeSet, wire.IconSizes())
-	coerceWeight         = coerceEnum(weightSet, wire.StyleWeights())
-	coerceEmphasisEnum   = coerceEnum(emphasisSet, wire.EmphasisLevels())
-	coerceOrientation    = coerceEnum(orientationSet, wire.Orientations())
-	coerceBoxRole        = coerceEnum(boxRoleSet, wire.BoxRoles())
-	coerceBadgeVariant   = coerceEnum(badgeVariantSet, wire.BadgeVariants())
-	coerceHeadingVariant = coerceEnum(headingVariantSet, wire.HeadingVariants())
-	coerceTrendPolarity  = coerceEnum(trendPolaritySet, wire.TrendPolarities())
+	coerceTone          = coerceEnum(toneSet, wire.ToneVariants())
+	coerceIconSize      = coerceEnum(iconSizeSet, wire.IconSizes())
+	coerceWeight        = coerceEnum(weightSet, wire.StyleWeights())
+	coerceEmphasisEnum  = coerceEnum(emphasisSet, wire.EmphasisLevels())
+	coerceOrientation   = coerceEnum(orientationSet, wire.Orientations())
+	coerceBoxRole       = coerceEnum(boxRoleSet, wire.BoxRoles())
+	coerceTrendPolarity = coerceEnum(trendPolaritySet, wire.TrendPolarities())
 )
 
 // propFields maps (PascalCase op path) -> (camelCase wire key, coercer) per
@@ -209,9 +205,6 @@ var propFields = map[string]map[string]fieldEntry{
 		"Value":       {wireKey: "value", coerce: coerceBindingNumber},
 		"Source":      {wireKey: "value", coerce: coerceBindingNumber},
 		"Format":      {wireKey: "format", coerce: coerceCellFormat},
-		"Tone":        {wireKey: "tone", coerce: coerceTone},
-		"Weight":      {wireKey: "weight", coerce: coerceWeight},
-		"Emphasis":    {wireKey: "emphasis", coerce: coerceEmphasisEnum},
 		"Trend":       {wireKey: "trend", coerce: coerceBindingNumber},
 		"TrendFormat": {wireKey: "trendFormat", coerce: coerceCellFormat},
 		// Phase 867 — the direction-of-good declaration, settable through the
@@ -224,9 +217,8 @@ var propFields = map[string]map[string]fieldEntry{
 		"Subtext":       {wireKey: "subtext", coerce: coerceTextSource},
 	},
 	"Heading": {
-		"Level":   {wireKey: "level", coerce: coerceInt},
-		"Text":    {wireKey: "text", coerce: coerceTextSource},
-		"Variant": {wireKey: "variant", coerce: coerceHeadingVariant},
+		"Level": {wireKey: "level", coerce: coerceInt},
+		"Text":  {wireKey: "text", coerce: coerceTextSource},
 	},
 	"Markdown": {
 		"Text": {wireKey: "text", coerce: coerceTextSource},
@@ -238,15 +230,12 @@ var propFields = map[string]map[string]fieldEntry{
 	"Fact": {
 		"Label":     {wireKey: "label", coerce: coerceTextSource},
 		"Value":     {wireKey: "value", coerce: coerceTextSource},
-		"Tone":      {wireKey: "tone", coerce: coerceTone},
-		"Emphasis":  {wireKey: "emphasis", coerce: coerceBool},
 		"Help":      {wireKey: "help", coerce: coerceTextSource},
 		"Icon":      {wireKey: "icon", coerce: coerceString},
 		"Reference": {wireKey: "reference", coerce: coerceString},
 	},
 	"Badge": {
-		"Label":   {wireKey: "label", coerce: coerceTextSource},
-		"Variant": {wireKey: "variant", coerce: coerceBadgeVariant},
+		"Label": {wireKey: "label", coerce: coerceTextSource},
 	},
 	"Skeleton": {
 		"Rows": {wireKey: "rows", coerce: coerceSkeletonRows},
@@ -259,11 +248,9 @@ var propFields = map[string]map[string]fieldEntry{
 	"Icon": {
 		"Icon":  {wireKey: "icon", coerce: coerceString},
 		"Size":  {wireKey: "size", coerce: coerceIconSize},
-		"Tone":  {wireKey: "tone", coerce: coerceTone},
 		"Label": {wireKey: "label", coerce: coerceString},
 	},
 	"Callout": {
-		"Tone":        {wireKey: "tone", coerce: coerceTone},
 		"Body":        {wireKey: "body", coerce: coerceTextSource},
 		"Dismissable": {wireKey: "dismissable", coerce: coerceBool},
 		"Heading":     {wireKey: "heading", coerce: coerceTextSource},
@@ -272,18 +259,16 @@ var propFields = map[string]map[string]fieldEntry{
 	"Progress": {
 		"Fraction":      {wireKey: "fraction", coerce: coerceBindingNumber},
 		"Indeterminate": {wireKey: "indeterminate", coerce: coerceBool},
-		"Tone":          {wireKey: "tone", coerce: coerceTone},
 		"Label":         {wireKey: "label", coerce: coerceTextSource},
 		"Caveat":        {wireKey: "caveat", coerce: coerceTextSource},
 	},
 	"LabelValueRow": {
 		"Label": {wireKey: "label", coerce: coerceTextSource},
 		// 0.2.0 rename law — see Metric above.
-		"Value":    {wireKey: "value", coerce: coerceBindingNumber},
-		"Source":   {wireKey: "value", coerce: coerceBindingNumber},
-		"Format":   {wireKey: "format", coerce: coerceCellFormat},
-		"Emphasis": {wireKey: "emphasis", coerce: coerceBool},
-		"Help":     {wireKey: "help", coerce: coerceTextSource},
+		"Value":  {wireKey: "value", coerce: coerceBindingNumber},
+		"Source": {wireKey: "value", coerce: coerceBindingNumber},
+		"Format": {wireKey: "format", coerce: coerceCellFormat},
+		"Help":   {wireKey: "help", coerce: coerceTextSource},
 	},
 	"Link": {
 		"Href":     {wireKey: "href", coerce: coerceBindingString},

@@ -568,13 +568,10 @@ func fromJSONStrict(w *walkState, raw any, path string) Value {
 // lenient "Bound" unwrap and CellFormat's pre-rename "Date" alias.
 
 var (
-	toneCases           = newCaseSet(idl.EnumToneVariant.Cases...)
-	weightCases         = newCaseSet(idl.EnumStyleWeight.Cases...)
-	emphasisCases       = newCaseSet(idl.EnumEmphasis.Cases...)
-	orientationCases    = newCaseSet(idl.EnumOrientation.Cases...)
-	badgeVariantCases   = newCaseSet(idl.EnumBadgeVariant.Cases...)
-	buttonVariantCases  = newCaseSet(idl.EnumButtonVariant.Cases...)
-	headingVariantCases = newCaseSet(idl.EnumHeadingVariant.Cases...)
+	toneCases        = newCaseSet(idl.EnumToneVariant.Cases...)
+	weightCases      = newCaseSet(idl.EnumStyleWeight.Cases...)
+	emphasisCases    = newCaseSet(idl.EnumEmphasis.Cases...)
+	orientationCases = newCaseSet(idl.EnumOrientation.Cases...)
 	// Phase 1811 — DateTimeVariant (was DateVariant); the three cases did not move.
 	dateTimeVariantCases = newCaseSet(idl.EnumDateTimeVariant.Cases...)
 	styleRoleCases       = newCaseSet(idl.EnumStyleRole.Cases...)
@@ -715,7 +712,12 @@ var (
 	orientationAliases = map[string]string{
 		"Row": "Horizontal", "row": "Horizontal", "Column": "Vertical", "column": "Vertical",
 	}
-	badgeVariantAliases = map[string]string{
+	// Retired D79 legacy enum vocabularies & aliases (unconditional decode-only
+	// lowering onto Node.Style; never encoded or claimed in the manifest).
+	legacyBadgeVariantCases   = newCaseSet("Neutral", "Brand", "Success", "Warning", "Critical", "Info")
+	legacyButtonVariantCases  = newCaseSet("Primary", "Secondary", "Tertiary", "Destructive")
+	legacyHeadingVariantCases = newCaseSet("Standard", "Eyebrow", "Caption", "Lead")
+	badgeVariantAliases       = map[string]string{
 		"Default": "Neutral", "Danger": "Critical",
 	}
 	buttonVariantAliases = map[string]string{
@@ -4277,7 +4279,6 @@ func (handArms) armHeading(w *walkState, obj map[string]any, path string) Obj {
 	s := newKindSpec(w, obj, path, &idl.KindHeading)
 	s.field("level", decodeInt)
 	s.field("text", decodeTextSource)
-	s.field("variant", enumDecoder(headingVariantCases, "variant", headingVariantAliases))
 	return s.build("Heading")
 }
 
@@ -4345,9 +4346,6 @@ func (handArms) armMetric(w *walkState, obj map[string]any, path string) Obj {
 	s.field("label", decodeTextSource)
 	s.field("value", decodeBindingFloat, "data")
 	s.field("format", decodeCellFormat)
-	s.field("tone", decodeTone)
-	s.field("weight", decodeWeight)
-	s.field("emphasis", decodeEmphasisEnum)
 	s.field("trend", decodeBindingFloat)
 	s.field("trendFormat", decodeCellFormat)
 	// Phase 867 — the direction-of-good declaration. Omitted-when-default
@@ -4369,13 +4367,11 @@ func (handArms) armMetric(w *walkState, obj map[string]any, path string) Obj {
 
 // A labeled TEXT fact: `value` is a TextSource, so static / Bound /
 // I18n values ride the label vocabulary. Only label + value required;
-// tone / emphasis omitted-when-default on BOTH boundaries.
+// presentation styling lives on Node.Style (D79).
 func (handArms) armFact(w *walkState, obj map[string]any, path string) Obj {
 	s := newKindSpec(w, obj, path, &idl.KindFact)
 	s.field("label", decodeTextSource)
 	s.field("value", decodeTextSource)
-	s.field("tone", decodeTone)
-	s.field("emphasis", decodeEmphasisFlag)
 	s.field("help", decodeTextSource)
 	s.field("icon", decodeString)
 	return s.build("Fact")
@@ -4386,10 +4382,6 @@ func (handArms) armLabelValueRow(w *walkState, obj map[string]any, path string) 
 	s.field("label", decodeTextSource)
 	s.field("value", decodeBindingFloat, "data")
 	s.field("format", decodeCellFormat)
-	// 0.2.2 — the behavioural bool, omitted-when-false (aligning with
-	// Fact's identical flag); the cross-vocabulary coercion accepts
-	// the Emphasis enum + its aliases.
-	s.field("emphasis", decodeEmphasisFlag)
 	s.field("help", decodeTextSource)
 	return s.build("LabelValueRow")
 }
@@ -4397,17 +4389,14 @@ func (handArms) armLabelValueRow(w *walkState, obj map[string]any, path string) 
 func (handArms) armBadge(w *walkState, obj map[string]any, path string) Obj {
 	s := newKindSpec(w, obj, path, &idl.KindBadge)
 	s.field("label", decodeTextSource)
-	s.field("variant", enumDecoder(badgeVariantCases, "variant", badgeVariantAliases))
 	return s.build("Badge")
 }
 
 func (handArms) armCallout(w *walkState, obj map[string]any, path string) Obj {
 	s := newKindSpec(w, obj, path, &idl.KindCallout)
 	s.field("body", decodeTextSource)
-	// 0.2.0 — dismissable omitted-when-false; Phase 460 — tone
-	// omitted-when-default. `title` aliases `heading`.
+	// 0.2.0 — dismissable omitted-when-false; `title` aliases `heading`.
 	s.field("dismissable", decodeBool)
-	s.field("tone", decodeTone)
 	s.field("heading", decodeTextSource, "title")
 	s.field("icon", decodeString)
 	return s.build("Callout")
@@ -4418,7 +4407,6 @@ func (handArms) armProgress(w *walkState, obj map[string]any, path string) Obj {
 	s.field("fraction", decodeBindingFloat)
 	// 0.2.0 — indeterminate omitted-when-false.
 	s.field("indeterminate", decodeBool)
-	s.field("tone", decodeTone)
 	s.field("label", decodeTextSource)
 	s.field("caveat", decodeTextSource)
 	return s.build("Progress")
@@ -4431,7 +4419,6 @@ func (handArms) armToast(w *walkState, obj map[string]any, path string) Obj {
 	s.field("dismissable", decodeBool)
 	s.field("message", decodeTextSource)
 	s.field("open", decodeBindingBool)
-	s.field("tone", decodeTone)
 	return s.build("Toast")
 }
 
@@ -4444,13 +4431,11 @@ func (handArms) armSkeleton(w *walkState, obj map[string]any, path string) Obj {
 }
 
 // Phase 821 — the standalone icon-only display kind. `size`
-// omitted-when-`Medium`; `tone` omitted-when-default (the Phase 460
-// discipline); `label` omitted-when-decorative.
+// omitted-when-`Medium`; `label` omitted-when-decorative.
 func (handArms) armIcon(w *walkState, obj map[string]any, path string) Obj {
 	s := newKindSpec(w, obj, path, &idl.KindIcon)
 	s.field("icon", decodeString)
 	s.field("size", enumDecoder(iconSizeCases, "size", noAliases))
-	s.field("tone", decodeTone)
 	s.field("label", decodeString)
 	return s.build("Icon")
 }
@@ -4786,7 +4771,6 @@ func (handArms) armButton(w *walkState, obj map[string]any, path string) Obj {
 	s := newKindSpec(w, obj, path, &idl.KindButton)
 	s.field("label", decodeTextSource)
 	s.field("onClick", decodeAction)
-	s.field("variant", enumDecoder(buttonVariantCases, "variant", buttonVariantAliases))
 	s.field("icon", decodeString)
 	s.field("disabled", decodeBindingBool)
 	return s.build("Button")
@@ -5188,7 +5172,81 @@ func (handArms) armBox(w *walkState, obj map[string]any, path string) Obj {
 
 // ── Kind / style / state / node envelope ────────────────────────────────────
 
-func decodeKindWithLowering(w *walkState, raw any, path string) (Obj, bool) {
+// legacyStyleFieldsByKind lists the 11 D79-retired per-spec visual fields in
+// ordinal order per kind. Present legacy fields validate at `path + "." + key`,
+// are stripped before the kind arm builds keptMembers, and lower unconditionally
+// onto Node.Style (Phase 3160 / D79).
+var legacyStyleFieldsByKind = map[string][]string{
+	"Badge":         {"variant"},
+	"Button":        {"variant"},
+	"Callout":       {"tone"},
+	"Fact":          {"emphasis", "tone"},
+	"Heading":       {"variant"},
+	"Icon":          {"tone"},
+	"LabelValueRow": {"emphasis"},
+	"Metric":        {"emphasis", "tone", "weight"},
+	"Progress":      {"tone"},
+	"Toast":         {"tone"},
+}
+
+func lowerLegacyStyleMember(w *walkState, tag, key string, raw any, path string, out map[string]Value) {
+	switch tag + "." + key {
+	case "Badge.variant":
+		v := enumStr(raw, path, legacyBadgeVariantCases, "variant", badgeVariantAliases)
+		tone := v
+		if v == "Neutral" {
+			tone = "Subdued"
+		}
+		if tone != "Default" {
+			out["tone"] = Str(tone)
+		}
+	case "Button.variant":
+		v := enumStr(raw, path, legacyButtonVariantCases, "variant", buttonVariantAliases)
+		switch v {
+		case "Primary":
+			out["tone"] = Str("Brand")
+			out["appearance"] = Str("Solid")
+		case "Secondary":
+			out["appearance"] = Str("Outline")
+		case "Tertiary":
+			out["tone"] = Str("Brand")
+			out["appearance"] = Str("Plain")
+		case "Destructive":
+			out["tone"] = Str("Critical")
+			out["appearance"] = Str("Solid")
+		}
+	case "Heading.variant":
+		v := enumStr(raw, path, legacyHeadingVariantCases, "variant", headingVariantAliases)
+		switch v {
+		case "Eyebrow", "Caption":
+			out["role"] = Str(v)
+		case "Lead":
+			out["role"] = Str("Lede")
+		}
+	case "Callout.tone", "Fact.tone", "Icon.tone", "Metric.tone", "Progress.tone", "Toast.tone":
+		t := enumStr(raw, path, toneCases, "tone", toneAliases)
+		if t != "Default" {
+			out["tone"] = Str(t)
+		}
+	case "Metric.weight":
+		wt := enumStr(raw, path, weightCases, "weight", noAliases)
+		if wt != "Standard" {
+			out["weight"] = Str(wt)
+		}
+	case "Metric.emphasis":
+		emp := decodeEmphasisEnum(w, raw, path)
+		if s, ok := emp.(Str); ok && s != "Normal" {
+			out["emphasis"] = s
+		}
+	case "Fact.emphasis", "LabelValueRow.emphasis":
+		flag := decodeEmphasisFlag(w, raw, path)
+		if b, ok := flag.(Bool); ok && bool(b) {
+			out["emphasis"] = Str("Loud")
+		}
+	}
+}
+
+func decodeKindWithLowering(w *walkState, raw any, path string) (Obj, map[string]Value, bool) {
 	obj := expectObject(raw, path)
 	tag := dispatch(obj, path, knownKinds, CodeWrongNodeKind)
 	if tag == "Box" {
@@ -5209,23 +5267,51 @@ func decodeKindWithLowering(w *walkState, raw any, path string) (Obj, bool) {
 							divFields["orientation"] = Str("Vertical")
 						}
 					}
-					return Obj{Tag: "Divider", Fields: divFields}, false
+					return Obj{Tag: "Divider", Fields: divFields}, nil, false
 				case "Dashboard":
 					boxKind.Fields["layout"] = Obj{Tag: "Auto"}
 					boxKind.Fields["role"] = Str("Section")
-					return boxKind, false
+					return boxKind, nil, false
 				case "Card":
 					boxKind.Fields["role"] = Str("Section")
-					return boxKind, true
+					return boxKind, nil, true
 				}
 			}
 		}
 	}
-	return dispatchKindArm(handArms{}, w, tag, obj, path), false
+	legacyKeys := legacyStyleFieldsByKind[tag]
+	var hasLegacy bool
+	for _, lk := range legacyKeys {
+		if _, ok := obj[lk]; ok {
+			hasLegacy = true
+			break
+		}
+	}
+	if !hasLegacy {
+		return dispatchKindArm(handArms{}, w, tag, obj, path), nil, false
+	}
+	cleanObj := make(map[string]any, len(obj))
+	skip := make(map[string]bool, len(legacyKeys))
+	for _, lk := range legacyKeys {
+		skip[lk] = true
+	}
+	for k, v := range obj {
+		if !skip[k] {
+			cleanObj[k] = v
+		}
+	}
+	kind := dispatchKindArm(handArms{}, w, tag, cleanObj, path)
+	lowered := make(map[string]Value, len(legacyKeys)+1)
+	for _, lk := range legacyKeys {
+		if rawVal, ok := obj[lk]; ok {
+			lowerLegacyStyleMember(w, tag, lk, rawVal, path+"."+lk, lowered)
+		}
+	}
+	return kind, lowered, false
 }
 
 func decodeKind(w *walkState, raw any, path string) Obj {
-	kind, _ := decodeKindWithLowering(w, raw, path)
+	kind, _, _ := decodeKindWithLowering(w, raw, path)
 	return kind
 }
 
@@ -5415,7 +5501,7 @@ func decodeNodeValue(w *walkState, raw any, path string) Node {
 	if !ok {
 		fail(CodeMissingField, path+".kind", "missing required field 'kind'")
 	}
-	kind, legacyCard := decodeKindWithLowering(w, rawKind, path+".kind")
+	kind, loweredStyle, legacyCard := decodeKindWithLowering(w, rawKind, path+".kind")
 
 	extras := make(map[string]Value)
 	if raw, ok := obj["state"]; ok {
@@ -5428,23 +5514,32 @@ func decodeNodeValue(w *walkState, raw any, path string) Node {
 			extras["style"] = style
 		}
 	}
-	if legacyCard {
+	if len(loweredStyle) > 0 || legacyCard {
 		var styleFields map[string]Value
 		if existing, ok := extras["style"].(Obj); ok {
-			styleFields = make(map[string]Value, len(existing.Fields)+2)
+			styleFields = make(map[string]Value, len(existing.Fields)+len(loweredStyle)+2)
 			for k, v := range existing.Fields {
 				styleFields[k] = v
 			}
 		} else {
-			styleFields = make(map[string]Value, 2)
+			styleFields = make(map[string]Value, len(loweredStyle)+2)
 		}
-		if _, ok := styleFields["surface"]; !ok {
-			styleFields["surface"] = Str("Region")
+		for k, v := range loweredStyle {
+			if _, ok := styleFields[k]; !ok {
+				styleFields[k] = v
+			}
 		}
-		if _, ok := styleFields["appearance"]; !ok {
-			styleFields["appearance"] = Str("Outline")
+		if legacyCard {
+			if _, ok := styleFields["surface"]; !ok {
+				styleFields["surface"] = Str("Region")
+			}
+			if _, ok := styleFields["appearance"]; !ok {
+				styleFields["appearance"] = Str("Outline")
+			}
 		}
-		extras["style"] = Obj{Fields: styleFields}
+		if len(styleFields) > 0 {
+			extras["style"] = Obj{Fields: styleFields}
+		}
 	}
 	if raw, ok := obj["accessibility"]; ok {
 		extras["accessibility"] = decodeAccessibility(w, raw, path+".accessibility")

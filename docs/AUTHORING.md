@@ -79,9 +79,8 @@ tree := wire.Node{
 	Kind: wire.Obj{Tag: "Box", Fields: map[string]wire.Value{
 		"children": wire.Arr{
 			wire.Node{ID: "title", Kind: wire.Obj{Tag: "Heading", Fields: map[string]wire.Value{
-				"level":   wire.Int(2),
-				"text":    wire.Str("Channel performance"),
-				"variant": wire.Str("Standard"),
+				"level": wire.Int(2),
+				"text":  wire.Str("Channel performance"),
 			}}},
 			wire.Node{ID: "count", Kind: wire.Obj{Tag: "Metric", Fields: map[string]wire.Value{
 				"label": wire.Str("Count"),
@@ -155,7 +154,7 @@ wire.RequiredKindFields()      // kind -> the slots the wire requires
 and the closed discriminator sets slot by slot — `wire.TextSourceCases()`,
 `BindingCases()`, `ActionCases()`, `CellFormatCases()` — plus the bare-string
 enums: `ToneVariants()`, `StyleWeights()`, `EmphasisLevels()`, `Orientations()`,
-`BadgeVariants()`, `HeadingVariants()`, `IconSizes()`, `TrendPolarities()`.
+`BoxRoles()`, `IconSizes()`, `TrendPolarities()`.
 
 Every one of these is derived from the decoder's own tables — themselves generated
 from the corpus's `idl.json` — and the validator builds its checks from the same

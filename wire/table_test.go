@@ -188,20 +188,23 @@ func TestOmitAtDefaultComparesTheWholeValue(t *testing.T) {
 // A CONSTRUCTED tree carrying a field at its declared default encodes to the
 // canonical form, exactly as the decoded spelling of the same document does.
 func TestConstructedDefaultsEncodeOmitted(t *testing.T) {
-	metric := Node{ID: "m", Kind: Obj{Tag: "Metric", Fields: map[string]Value{
-		"label":         Str("Revenue"),
-		"value":         Obj{Tag: "Static", Fields: map[string]Value{"value": Int(1)}},
-		"tone":          Str("Default"),
-		"weight":        Str("Spacious"),
-		"emphasis":      Str("Normal"),
-		"subtext":       Str("kept"),
-		"trendPolarity": Str("HigherIsBetter"),
-	}}}
+	metric := Node{
+		ID: "m",
+		Kind: Obj{Tag: "Metric", Fields: map[string]Value{
+			"label":         Str("Revenue"),
+			"value":         Obj{Tag: "Static", Fields: map[string]Value{"value": Int(1)}},
+			"subtext":       Str("kept"),
+			"trendPolarity": Str("HigherIsBetter"),
+		}},
+		Extras: map[string]Value{
+			"style": Obj{Fields: map[string]Value{"weight": Str("Spacious")}},
+		},
+	}
 	got, err := EncodeNode(metric)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"id":"m","kind":{"$type":"Metric","label":"Revenue","subtext":"kept","value":{"$type":"Static","value":1},"weight":"Spacious"}}`
+	want := `{"id":"m","kind":{"$type":"Metric","label":"Revenue","subtext":"kept","value":{"$type":"Static","value":1}},"style":{"weight":"Spacious"}}`
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
@@ -211,5 +214,115 @@ func TestConstructedDefaultsEncodeOmitted(t *testing.T) {
 	}
 	if again, _ := EncodeNode(decoded); again != want {
 		t.Errorf("re-encode of the decoded form differs: %s", again)
+	}
+}
+
+func TestD79RetiredVisualFieldsLowerOntoNodeStyle(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want string
+	}{
+		{
+			`{"id":"b1","kind":{"$type":"Badge","label":"Beta","variant":"Neutral"}}`,
+			`{"id":"b1","kind":{"$type":"Badge","label":"Beta"},"style":{"tone":"Subdued"}}`,
+		},
+		{
+			`{"id":"b2","kind":{"$type":"Badge","label":"Beta","variant":"Default"}}`,
+			`{"id":"b2","kind":{"$type":"Badge","label":"Beta"},"style":{"tone":"Subdued"}}`,
+		},
+		{
+			`{"id":"b3","kind":{"$type":"Badge","label":"Beta","variant":"Danger"}}`,
+			`{"id":"b3","kind":{"$type":"Badge","label":"Beta"},"style":{"tone":"Critical"}}`,
+		},
+		{
+			`{"id":"btn1","kind":{"$type":"Button","label":"Save","onClick":{"$type":"Dispatch"},"variant":"Primary"}}`,
+			`{"id":"btn1","kind":{"$type":"Button","label":"Save","onClick":{"$type":"Dispatch"}},"style":{"appearance":"Solid","tone":"Brand"}}`,
+		},
+		{
+			`{"id":"btn2","kind":{"$type":"Button","label":"Del","onClick":{"$type":"Dispatch"},"variant":"Danger"}}`,
+			`{"id":"btn2","kind":{"$type":"Button","label":"Del","onClick":{"$type":"Dispatch"}},"style":{"appearance":"Solid","tone":"Critical"}}`,
+		},
+		{
+			`{"id":"btn3","kind":{"$type":"Button","label":"Link","onClick":{"$type":"Dispatch"},"variant":"Tertiary"}}`,
+			`{"id":"btn3","kind":{"$type":"Button","label":"Link","onClick":{"$type":"Dispatch"}},"style":{"appearance":"Plain","tone":"Brand"}}`,
+		},
+		{
+			`{"id":"btn4","kind":{"$type":"Button","label":"Cancel","onClick":{"$type":"Dispatch"},"variant":"Secondary"}}`,
+			`{"id":"btn4","kind":{"$type":"Button","label":"Cancel","onClick":{"$type":"Dispatch"}},"style":{"appearance":"Outline"}}`,
+		},
+		{
+			`{"id":"h1","kind":{"$type":"Heading","level":2,"text":"Kicker","variant":"Eyebrow"}}`,
+			`{"id":"h1","kind":{"$type":"Heading","level":2,"text":"Kicker"},"style":{"role":"Eyebrow"}}`,
+		},
+		{
+			`{"id":"h2","kind":{"$type":"Heading","level":2,"text":"Sub","variant":"Caption"}}`,
+			`{"id":"h2","kind":{"$type":"Heading","level":2,"text":"Sub"},"style":{"role":"Caption"}}`,
+		},
+		{
+			`{"id":"h3","kind":{"$type":"Heading","level":2,"text":"Intro","variant":"Lead"}}`,
+			`{"id":"h3","kind":{"$type":"Heading","level":2,"text":"Intro"},"style":{"role":"Lede"}}`,
+		},
+		{
+			`{"id":"h4","kind":{"$type":"Heading","level":2,"text":"Std","variant":"Default"}}`,
+			`{"id":"h4","kind":{"$type":"Heading","level":2,"text":"Std"}}`,
+		},
+		{
+			`{"id":"m1","kind":{"$type":"Metric","emphasis":"Loud","label":"Rev","tone":"Brand","value":{"$type":"Static","value":1},"weight":"Spacious"}}`,
+			`{"id":"m1","kind":{"$type":"Metric","label":"Rev","value":{"$type":"Static","value":1}},"style":{"emphasis":"Loud","tone":"Brand","weight":"Spacious"}}`,
+		},
+		{
+			`{"id":"f1","kind":{"$type":"Fact","emphasis":true,"label":"K","tone":"Warning","value":"V"}}`,
+			`{"id":"f1","kind":{"$type":"Fact","label":"K","value":"V"},"style":{"emphasis":"Loud","tone":"Warning"}}`,
+		},
+		{
+			`{"id":"l1","kind":{"$type":"LabelValueRow","emphasis":true,"label":"K","value":{"$type":"Static","value":1}}}`,
+			`{"id":"l1","kind":{"$type":"LabelValueRow","label":"K","value":{"$type":"Static","value":1}},"style":{"emphasis":"Loud"}}`,
+		},
+		{
+			`{"id":"c1","kind":{"$type":"Callout","body":"B","tone":"Critical"}}`,
+			`{"id":"c1","kind":{"$type":"Callout","body":"B"},"style":{"tone":"Critical"}}`,
+		},
+		{
+			`{"id":"t1","kind":{"$type":"Toast","message":"M","open":true,"tone":"Success"}}`,
+			`{"id":"t1","kind":{"$type":"Toast","message":"M","open":{"$type":"Static","value":true}},"style":{"tone":"Success"}}`,
+		},
+		{
+			`{"id":"p1","kind":{"$type":"Progress","fraction":{"$type":"Static","value":0.5},"tone":"Info"}}`,
+			`{"id":"p1","kind":{"$type":"Progress","fraction":{"$type":"Static","value":0.5}},"style":{"tone":"Info"}}`,
+		},
+		{
+			`{"id":"i1","kind":{"$type":"Icon","icon":"star","tone":"Brand"}}`,
+			`{"id":"i1","kind":{"$type":"Icon","icon":"star"},"style":{"tone":"Brand"}}`,
+		},
+		// Explicit Node.Style wins over retired fields per axis:
+		{
+			`{"id":"mix","kind":{"$type":"Badge","label":"X","variant":"Danger"},"style":{"tone":"Success"}}`,
+			`{"id":"mix","kind":{"$type":"Badge","label":"X"},"style":{"tone":"Success"}}`,
+		},
+		{
+			`{"id":"mix-btn","kind":{"$type":"Button","label":"Go","onClick":{"$type":"Dispatch"},"variant":"Primary"},"style":{"tone":"Warning"}}`,
+			`{"id":"mix-btn","kind":{"$type":"Button","label":"Go","onClick":{"$type":"Dispatch"}},"style":{"appearance":"Solid","tone":"Warning"}}`,
+		},
+	}
+	for _, tc := range cases {
+		n, err := DecodeNode(tc.raw)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.raw, err)
+		}
+		kept, err := KeptMembers(n)
+		if err != nil || len(kept) != 0 {
+			t.Fatalf("%s kept=%v err=%v", tc.raw, kept, err)
+		}
+		got, err := EncodeNode(n)
+		if err != nil || got != tc.want {
+			t.Fatalf("%s:\n got %s\nwant %s", tc.raw, got, tc.want)
+		}
+	}
+	// Invalid retired legacy tokens must still refuse at $.kind.<field>.
+	if _, err := DecodeNode(`{"id":"bad","kind":{"$type":"Button","label":"X","onClick":{"$type":"Dispatch"},"variant":"Bogus"}}`); err == nil || err.(*DecodeError).Path != "$.kind.variant" {
+		t.Fatalf("bad Button.variant err=%v", err)
+	}
+	if _, err := DecodeNode(`{"id":"bad","kind":{"$type":"Fact","emphasis":42,"label":"K","value":"V"}}`); err == nil || err.(*DecodeError).Path != "$.kind.emphasis" {
+		t.Fatalf("bad Fact.emphasis err=%v", err)
 	}
 }

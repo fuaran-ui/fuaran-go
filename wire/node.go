@@ -116,7 +116,12 @@ func withoutMember(v Value, segs []string) Value {
 		case len(segs) == 1:
 			delete(extras, name)
 		default:
-			extras[name] = withoutMember(extras[name], segs[1:])
+			updated := withoutMember(extras[name], segs[1:])
+			if obj, ok := updated.(Obj); ok && obj.Tag == "" && len(obj.Fields) == 0 && (name == "style" || name == "state" || name == "accessibility") {
+				delete(extras, name)
+			} else {
+				extras[name] = updated
+			}
 		}
 		t.Extras = extras
 		return t

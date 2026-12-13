@@ -391,7 +391,7 @@ func TestRemovingAKindRemovesExactlyItsTokens(t *testing.T) {
 	m := hostTypeModel
 	m.kinds = without(m.kinds, func(k *idl.Kind) bool { return k.Tag == "Badge" })
 	got := removed(constructTokens(hostTypeModel), constructTokens(m))
-	want := []string{"Kind.Badge", "Kind.Badge.label", "Kind.Badge.variant"}
+	want := []string{"Kind.Badge", "Kind.Badge.label"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("removing Badge removed %v, want %v", got, want)
 	}

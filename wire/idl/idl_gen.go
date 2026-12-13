@@ -3,7 +3,7 @@
 package idl
 
 // SourceSHA256 is the SHA-256 of the idl.json bytes this file was generated from.
-const SourceSHA256 = "fb79beda4146656ed42378b654f9e7d1d2635cb9f01be4a3bb619b0b29f93e51"
+const SourceSHA256 = "16288ea403574787bcd005a35aa0072b3f7a18424b31cb27f95111d483a54199"
 
 // SourceVersion is the idl.json format version.
 const SourceVersion = 1
@@ -12,7 +12,6 @@ const SourceVersion = 1
 var (
 	KindBadge = Kind{Tag: "Badge", Category: "Display", Fields: []Field{
 		{Name: "label", Optionality: Required, Type: Type{Kind: TUnion, Name: "TextSource"}},
-		{Name: "variant", Optionality: OmitDefault, Default: "\"Neutral\"", Type: Type{Kind: TEnum, Name: "BadgeVariant"}},
 	}}
 	KindBox = Kind{Tag: "Box", Category: "Layout", Fields: []Field{
 		{Name: "children", Optionality: Required, Type: Type{Kind: TList, Elem: &Type{Kind: TNode}}},
@@ -25,7 +24,6 @@ var (
 	KindButton = Kind{Tag: "Button", Category: "Input", Fields: []Field{
 		{Name: "label", Optionality: Required, Type: Type{Kind: TUnion, Name: "TextSource"}},
 		{Name: "onClick", Optionality: Required, Type: Type{Kind: TUnion, Name: "Action"}},
-		{Name: "variant", Optionality: OmitDefault, Default: "\"Secondary\"", Type: Type{Kind: TEnum, Name: "ButtonVariant"}},
 		{Name: "icon", Optionality: Optional, Type: Type{Kind: TStr}},
 		{Name: "tooltip", Optionality: HostOnly, Type: Type{Kind: TFn, Wire: "<closure>"}},
 		{Name: "disabled", Optionality: Optional, Type: Type{Kind: TUnion, Name: "Binding", Args: []Type{{Kind: TBool}}}},
@@ -34,7 +32,6 @@ var (
 	KindCallout = Kind{Tag: "Callout", Category: "Display", Fields: []Field{
 		{Name: "body", Optionality: Required, Type: Type{Kind: TUnion, Name: "TextSource"}},
 		{Name: "dismissable", Optionality: OmitDefault, Default: "false", Type: Type{Kind: TBool}},
-		{Name: "tone", Optionality: OmitDefault, Default: "\"Default\"", Type: Type{Kind: TEnum, Name: "ToneVariant"}},
 		{Name: "heading", Optionality: Optional, Type: Type{Kind: TUnion, Name: "TextSource"}},
 		{Name: "icon", Optionality: Optional, Type: Type{Kind: TStr}},
 	}}
@@ -129,11 +126,9 @@ var (
 		{Name: "fallback", Optionality: Required, Type: Type{Kind: TNode}},
 	}}
 	KindFact = Kind{Tag: "Fact", Category: "Display", Fields: []Field{
-		{Name: "emphasis", Optionality: OmitDefault, Default: "false", Type: Type{Kind: TBool}},
 		{Name: "help", Optionality: Optional, Type: Type{Kind: TUnion, Name: "TextSource"}},
 		{Name: "icon", Optionality: Optional, Type: Type{Kind: TStr}},
 		{Name: "label", Optionality: Required, Type: Type{Kind: TUnion, Name: "TextSource"}},
-		{Name: "tone", Optionality: OmitDefault, Default: "\"Default\"", Type: Type{Kind: TEnum, Name: "ToneVariant"}},
 		{Name: "value", Optionality: Required, Type: Type{Kind: TUnion, Name: "TextSource"}},
 		{Name: "reference", Optionality: Optional, Type: Type{Kind: TStr}},
 	}}
@@ -172,12 +167,10 @@ var (
 	KindHeading = Kind{Tag: "Heading", Category: "Display", Fields: []Field{
 		{Name: "level", Optionality: Required, Type: Type{Kind: TInt}},
 		{Name: "text", Optionality: Required, Type: Type{Kind: TUnion, Name: "TextSource"}},
-		{Name: "variant", Optionality: OmitDefault, Default: "\"Standard\"", Type: Type{Kind: TEnum, Name: "HeadingVariant"}},
 	}}
 	KindIcon = Kind{Tag: "Icon", Category: "Display", Fields: []Field{
 		{Name: "icon", Optionality: Required, Type: Type{Kind: TStr}},
 		{Name: "size", Optionality: OmitDefault, Default: "\"Medium\"", Type: Type{Kind: TEnum, Name: "IconSize"}},
-		{Name: "tone", Optionality: OmitDefault, Default: "\"Default\"", Type: Type{Kind: TEnum, Name: "ToneVariant"}},
 		{Name: "label", Optionality: Optional, Type: Type{Kind: TStr}},
 	}}
 	KindImage = Kind{Tag: "Image", Category: "Display", Fields: []Field{
@@ -192,7 +185,6 @@ var (
 		{Name: "caption", Optionality: Optional, Type: Type{Kind: TUnion, Name: "TextSource"}},
 	}}
 	KindLabelValueRow = Kind{Tag: "LabelValueRow", Category: "Display", Fields: []Field{
-		{Name: "emphasis", Optionality: OmitDefault, Default: "false", Type: Type{Kind: TBool}},
 		{Name: "format", Optionality: OmitDefault, Default: "{\"$type\":\"None\"}", Type: Type{Kind: TUnion, Name: "CellFormat"}},
 		{Name: "label", Optionality: Required, Type: Type{Kind: TUnion, Name: "TextSource"}},
 		{Name: "value", Optionality: Required, Type: Type{Kind: TUnion, Name: "Binding", Args: []Type{{Kind: TFloat}}}},
@@ -238,9 +230,6 @@ var (
 		{Name: "label", Optionality: Required, Type: Type{Kind: TUnion, Name: "TextSource"}},
 		{Name: "value", Optionality: Required, Type: Type{Kind: TUnion, Name: "Binding", Args: []Type{{Kind: TFloat}}}},
 		{Name: "format", Optionality: OmitDefault, Default: "{\"$type\":\"None\"}", Type: Type{Kind: TUnion, Name: "CellFormat"}},
-		{Name: "tone", Optionality: OmitDefault, Default: "\"Default\"", Type: Type{Kind: TEnum, Name: "ToneVariant"}},
-		{Name: "weight", Optionality: OmitDefault, Default: "\"Standard\"", Type: Type{Kind: TEnum, Name: "StyleWeight"}},
-		{Name: "emphasis", Optionality: OmitDefault, Default: "\"Normal\"", Type: Type{Kind: TEnum, Name: "Emphasis"}},
 		{Name: "trend", Optionality: Optional, Type: Type{Kind: TUnion, Name: "Binding", Args: []Type{{Kind: TFloat}}}},
 		{Name: "trendFormat", Optionality: Optional, Type: Type{Kind: TUnion, Name: "CellFormat"}},
 		{Name: "trendPolarity", Optionality: OmitDefault, Default: "\"HigherIsBetter\"", Type: Type{Kind: TEnum, Name: "TrendPolarity"}},
@@ -267,7 +256,6 @@ var (
 	KindProgress = Kind{Tag: "Progress", Category: "Display", Fields: []Field{
 		{Name: "fraction", Optionality: Required, Type: Type{Kind: TUnion, Name: "Binding", Args: []Type{{Kind: TFloat}}}},
 		{Name: "indeterminate", Optionality: OmitDefault, Default: "false", Type: Type{Kind: TBool}},
-		{Name: "tone", Optionality: OmitDefault, Default: "\"Default\"", Type: Type{Kind: TEnum, Name: "ToneVariant"}},
 		{Name: "label", Optionality: Optional, Type: Type{Kind: TUnion, Name: "TextSource"}},
 		{Name: "caveat", Optionality: Optional, Type: Type{Kind: TUnion, Name: "TextSource"}},
 	}}
@@ -333,7 +321,6 @@ var (
 		{Name: "dismissable", Optionality: OmitDefault, Default: "true", Type: Type{Kind: TBool}},
 		{Name: "message", Optionality: Required, Type: Type{Kind: TUnion, Name: "TextSource"}},
 		{Name: "open", Optionality: Required, Type: Type{Kind: TUnion, Name: "Binding", Args: []Type{{Kind: TBool}}}},
-		{Name: "tone", Optionality: OmitDefault, Default: "\"Default\"", Type: Type{Kind: TEnum, Name: "ToneVariant"}},
 	}}
 	KindTree = Kind{Tag: "Tree", Category: "Display", Fields: []Field{
 		{Name: "expandedStateKey", Optionality: Optional, Type: Type{Kind: TStr}},
@@ -346,9 +333,7 @@ var (
 // The enum rows.
 var (
 	EnumAppearance          = Enum{Name: "Appearance", Cases: []string{"Auto", "Plain", "Subtle", "Outline", "Solid"}}
-	EnumBadgeVariant        = Enum{Name: "BadgeVariant", Cases: []string{"Neutral", "Brand", "Success", "Warning", "Critical", "Info"}}
 	EnumBoxRole             = Enum{Name: "BoxRole", Cases: []string{"Group", "Section", "Main", "Navigation", "Aside", "Header", "Footer"}}
-	EnumButtonVariant       = Enum{Name: "ButtonVariant", Cases: []string{"Primary", "Secondary", "Tertiary", "Destructive"}}
 	EnumCaptureSource       = Enum{Name: "CaptureSource", Cases: []string{"Camera", "Microphone"}}
 	EnumChannelDirection    = Enum{Name: "ChannelDirection", Cases: []string{"OutOnly", "TwoWay"}}
 	EnumChartDataLabels     = Enum{Name: "ChartDataLabels", Cases: []string{"Off", "Ends"}}
@@ -367,7 +352,6 @@ var (
 	EnumFileReadEncoding    = Enum{Name: "FileReadEncoding", Cases: []string{"Text", "Base64", "DataUrl"}}
 	EnumFontVoice           = Enum{Name: "FontVoice", Cases: []string{"Default", "Display", "Structural"}}
 	EnumHashStrictness      = Enum{Name: "HashStrictness", Cases: []string{"StrictReplay", "AdvisoryWarning", "Enforced"}}
-	EnumHeadingVariant      = Enum{Name: "HeadingVariant", Cases: []string{"Standard", "Eyebrow", "Caption", "Lead"}}
 	EnumHostEffect          = Enum{Name: "HostEffect", Cases: []string{"Pure", "ReadsHost", "WritesHost"}}
 	EnumIconSize            = Enum{Name: "IconSize", Cases: []string{"Small", "Medium", "Large"}}
 	EnumImageAspect         = Enum{Name: "ImageAspect", Cases: []string{"Natural", "Square", "FourThree", "ThreeTwo", "SixteenNine"}}
@@ -1287,7 +1271,7 @@ var NodeFields = []Field{
 var Kinds = []*Kind{&KindBadge, &KindBox, &KindButton, &KindCallout, &KindChart, &KindCodeBlock, &KindCustom, &KindDataGrid, &KindDisclosure, &KindDivider, &KindDrawing, &KindEmbed, &KindErrorBoundary, &KindFact, &KindFileUpload, &KindFilters, &KindForm, &KindFragmentDecl, &KindFragmentRef, &KindHeading, &KindIcon, &KindImage, &KindLabelValueRow, &KindLink, &KindList, &KindMap, &KindMarkdown, &KindMath, &KindMedia, &KindMetric, &KindModal, &KindMount, &KindProgress, &KindScrollArea, &KindSelect, &KindSkeleton, &KindSparkline, &KindSplitPanel, &KindStepper, &KindSummaryList, &KindSwitch, &KindTabs, &KindText, &KindToast, &KindTree}
 
 // Enums is every enum row, in idl.json order.
-var Enums = []*Enum{&EnumAppearance, &EnumBadgeVariant, &EnumBoxRole, &EnumButtonVariant, &EnumCaptureSource, &EnumChannelDirection, &EnumChartDataLabels, &EnumChartKind, &EnumChartLegendPosition, &EnumChartXScale, &EnumCompareOp, &EnumCurveMethod, &EnumDateStyle, &EnumDateTimeVariant, &EnumDeterminismSource, &EnumDurationStyle, &EnumDurationUnit, &EnumEmbedPermission, &EnumEmphasis, &EnumFileReadEncoding, &EnumFontVoice, &EnumHashStrictness, &EnumHeadingVariant, &EnumHostEffect, &EnumIconSize, &EnumImageAspect, &EnumImageFit, &EnumImageLoading, &EnumImageVariant, &EnumLinkProtection, &EnumLiveRegionKind, &EnumMathDisplay, &EnumModalityKind, &EnumMotion, &EnumNavigateTarget, &EnumOrientation, &EnumRelativeTimeUnit, &EnumScrollOrientation, &EnumSortDirection, &EnumStyleRole, &EnumStyleWeight, &EnumSurfaceRole, &EnumTextAnchor, &EnumTextDirection, &EnumTextFormat, &EnumTimeGrain, &EnumTimeStyle, &EnumToneVariant, &EnumTrackKind, &EnumTrendPolarity}
+var Enums = []*Enum{&EnumAppearance, &EnumBoxRole, &EnumCaptureSource, &EnumChannelDirection, &EnumChartDataLabels, &EnumChartKind, &EnumChartLegendPosition, &EnumChartXScale, &EnumCompareOp, &EnumCurveMethod, &EnumDateStyle, &EnumDateTimeVariant, &EnumDeterminismSource, &EnumDurationStyle, &EnumDurationUnit, &EnumEmbedPermission, &EnumEmphasis, &EnumFileReadEncoding, &EnumFontVoice, &EnumHashStrictness, &EnumHostEffect, &EnumIconSize, &EnumImageAspect, &EnumImageFit, &EnumImageLoading, &EnumImageVariant, &EnumLinkProtection, &EnumLiveRegionKind, &EnumMathDisplay, &EnumModalityKind, &EnumMotion, &EnumNavigateTarget, &EnumOrientation, &EnumRelativeTimeUnit, &EnumScrollOrientation, &EnumSortDirection, &EnumStyleRole, &EnumStyleWeight, &EnumSurfaceRole, &EnumTextAnchor, &EnumTextDirection, &EnumTextFormat, &EnumTimeGrain, &EnumTimeStyle, &EnumToneVariant, &EnumTrackKind, &EnumTrendPolarity}
 
 // Unions is every union row, in idl.json order.
 var Unions = []*Union{&UnionAction, &UnionBinding, &UnionBoxLayout, &UnionCallResultTarget, &UnionCellFormat, &UnionCellKindErased, &UnionChartAnnotation, &UnionChartAnnotationRange, &UnionChartAnnotationX, &UnionChartScale, &UnionColumnWidth, &UnionCurveCommand, &UnionFormFieldKind, &UnionFormat, &UnionFragmentArg, &UnionHoleDecl, &UnionHoleValueSpace, &UnionLocalFlushTrigger, &UnionLocaleSource, &UnionMediaKind, &UnionScalar, &UnionShape, &UnionTextSource}

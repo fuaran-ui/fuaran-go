@@ -15,8 +15,9 @@ import (
 // hosts produce. The canApply ≡ apply-success law is asserted on every case.
 
 const (
-	metricFull = `{"id":"metric-1","kind":{"$type":"Metric","format":{"$type":"Currency","code":"GBP"},"icon":"trending-up","label":"Revenue","subtext":"vs last month","tone":"Brand","trend":{"$type":"Static","value":0.07},"trendFormat":{"$type":"Percent","decimals":1},"value":{"$type":"Static","value":1234.5}}}`
-	markdown1  = `{"id":"markdown-1","kind":{"$type":"Markdown","text":"Updated hourly."}}`
+	metricFullUnstyled = `{"id":"metric-1","kind":{"$type":"Metric","format":{"$type":"Currency","code":"GBP"},"icon":"trending-up","label":"Revenue","subtext":"vs last month","trend":{"$type":"Static","value":0.07},"trendFormat":{"$type":"Percent","decimals":1},"value":{"$type":"Static","value":1234.5}}}`
+	metricFull         = `{"id":"metric-1","kind":{"$type":"Metric","format":{"$type":"Currency","code":"GBP"},"icon":"trending-up","label":"Revenue","subtext":"vs last month","trend":{"$type":"Static","value":0.07},"trendFormat":{"$type":"Percent","decimals":1},"value":{"$type":"Static","value":1234.5}},"style":{"tone":"Brand"}}`
+	markdown1          = `{"id":"markdown-1","kind":{"$type":"Markdown","text":"Updated hourly."}}`
 )
 
 func dashRoot(children ...string) string {
@@ -108,15 +109,20 @@ func encodeTree(t *testing.T, n wire.Node) string {
 func TestApplyCorpusFixtures(t *testing.T) {
 	corpus, _ := loadCorpus(t)
 
-	metricEdited := `{"id":"metric-1","kind":{"$type":"Markdown","text":"Edited"}}`
+	metricEdited := `{"id":"metric-1","kind":{"$type":"Markdown","text":"Edited"},"style":{"tone":"Brand"}}`
 	metricRelabelled := strings.Replace(metricFull,
 		`"label":"Revenue"`,
 		`"label":"Updated revenue"`, 1)
 	metricRebound := strings.Replace(metricFull,
 		`"value":{"$type":"Static","value":1234.5}`,
 		`"value":{"$type":"Static","value":99.5}`, 1)
-	metricStyled := withNodeExtra(metricFull, `"style":{"emphasis":"Loud","tone":"Success","weight":"Spacious"}`)
-	metricLoading := withNodeExtra(metricFull, `"state":{"onLoading":{"id":"skel-1","kind":{"$type":"Skeleton","rows":3}}}`)
+	metricStyled := withNodeExtra(metricFullUnstyled, `"style":{"emphasis":"Loud","tone":"Success","weight":"Spacious"}`)
+	metricLoading := strings.Replace(
+		metricFull,
+		`"style":{"tone":"Brand"}`,
+		`"state":{"onLoading":{"id":"skel-1","kind":{"$type":"Skeleton","rows":3}}},"style":{"tone":"Brand"}`,
+		1,
+	)
 
 	dashEmpty := readFixture(t, corpus, "nodes/dash-empty.json")
 	dashFilled := strings.Replace(dashEmpty, `"children":[]`, `"children":[`+metricFull+`]`, 1)
