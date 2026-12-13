@@ -30,6 +30,9 @@ func EmphasisLevels() []string { return append([]string(nil), emphasisCases.name
 // Orientations returns the Orientation bare-enum vocabulary.
 func Orientations() []string { return append([]string(nil), orientationCases.names...) }
 
+// BoxRoles returns the orthogonal BoxRole bare-enum vocabulary (Phase 3159 / D78).
+func BoxRoles() []string { return append([]string(nil), boxRoleCases.names...) }
+
 // BadgeVariants returns the BadgeVariant bare-enum vocabulary.
 func BadgeVariants() []string { return append([]string(nil), badgeVariantCases.names...) }
 

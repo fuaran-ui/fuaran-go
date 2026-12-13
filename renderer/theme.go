@@ -46,6 +46,7 @@ var kindClassMap = map[string]string{
 	"Progress":      "fuaran-kind-progress",
 	"Skeleton":      "fuaran-kind-skeleton",
 	"Icon":          "fuaran-kind-icon",
+	"Divider":       "fuaran-kind-divider",
 	// Input
 	"Form":       "fuaran-kind-form",
 	"Filters":    "fuaran-kind-filters",
@@ -84,25 +85,39 @@ func sanitiseClassFragment(raw string) string {
 	return b.String()
 }
 
-// boxKindClass derives a Box's fuaran-kind-* hook from role + layout mode:
-// Dashboard→dashboard, Card→card, Separator→divider, Group+Grid→grid-layout,
-// Group+(Flex|Auto)→stack.
+// boxRoleTagAndClass returns the semantic HTML element and `.fuaran-box-*`
+// class for a BoxRole (Phase 3159 / D78).
+func boxRoleTagAndClass(role string) (string, string) {
+	switch role {
+	case "Section":
+		return "section", "fuaran-box-section"
+	case "Main":
+		return "main", "fuaran-box-main"
+	case "Navigation":
+		return "nav", "fuaran-box-navigation"
+	case "Aside":
+		return "aside", "fuaran-box-aside"
+	case "Header":
+		return "header", "fuaran-box-header"
+	case "Footer":
+		return "footer", "fuaran-box-footer"
+	default:
+		return "div", "fuaran-box-group"
+	}
+}
+
+// boxKindClass derives a Box's fuaran-kind-* hook from its layout mode (D78).
 func boxKindClass(kind wire.Obj) string {
-	role, _ := kind.Fields["role"].(wire.Str)
 	layout, _ := kind.Fields["layout"].(wire.Obj)
-	switch {
-	case role == "Dashboard":
-		return "fuaran-kind-dashboard"
-	case role == "Card":
-		return "fuaran-kind-card"
-	case role == "Separator":
-		return "fuaran-kind-divider"
-	case role == "Group" && layout.Tag == "Grid":
+	switch layout.Tag {
+	case "Grid":
 		return "fuaran-kind-grid-layout"
 	// §3.6.7 — the two modes fill differently, so a host styling "the grid
 	// container" must not catch both.
-	case role == "Group" && layout.Tag == "Masonry":
+	case "Masonry":
 		return "fuaran-kind-masonry"
+	case "Auto":
+		return "fuaran-kind-dashboard"
 	default:
 		return "fuaran-kind-stack"
 	}

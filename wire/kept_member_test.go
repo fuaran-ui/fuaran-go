@@ -146,7 +146,7 @@ func TestKeptMembersNamesEachMemberByItsNodeInDocumentOrder(t *testing.T) {
 		}
 	}
 	own := WithoutKept(n, OwnKept(kept))
-	if got, _ := EncodeNode(own); got != `{"id":"card","kind":{"$type":"Box","children":[{"id":"h","kind":{"$type":"Heading","level":1,"text":"T","yyy":1}}],"layout":{"$type":"Flex","direction":"Vertical"},"role":"Card"}}` {
+	if got, _ := EncodeNode(own); got != `{"id":"card","kind":{"$type":"Box","children":[{"id":"h","kind":{"$type":"Heading","level":1,"text":"T","yyy":1}}],"layout":{"$type":"Flex","direction":"Vertical"},"role":"Section"},"style":{"appearance":"Outline","surface":"Region"}}` {
 		t.Errorf("WithoutKept(OwnKept) kept a member of the node, or dropped one of its child's: %s", got)
 	}
 	if got, _ := EncodeNode(n); !strings.Contains(got, `"zzz"`) || !strings.Contains(got, `"aaa"`) {

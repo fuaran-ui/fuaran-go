@@ -23,7 +23,7 @@ import (
 // was written and are what the substrings below were taken from.
 func TestKeepTogetherEmitsTheBreakInsideAvoidClass(t *testing.T) {
 	html := renderCorpusNode(t, "box-keep-together-1")
-	if !strings.Contains(html, `<section class="fuaran-layout-card fuaran-break-inside-avoid">`) {
+	if !strings.Contains(html, `<section class="fuaran-box-section fuaran-break-inside-avoid">`) {
 		t.Errorf("keepTogether must append its class to whichever element the box became:\n%s", html)
 	}
 	if strings.Contains(html, "fuaran-break-before-page") {
@@ -33,7 +33,7 @@ func TestKeepTogetherEmitsTheBreakInsideAvoidClass(t *testing.T) {
 
 func TestBreakBeforeEmitsThePageBreakClass(t *testing.T) {
 	html := renderCorpusNode(t, "box-break-before-1")
-	if !strings.Contains(html, `<div class="fuaran-layout-stack fuaran-stack-vertical fuaran-break-before-page">`) {
+	if !strings.Contains(html, `<div class="fuaran-box-group fuaran-layout-stack fuaran-stack-vertical fuaran-break-before-page">`) {
 		t.Errorf("breakBefore must append its class to the stack the box became:\n%s", html)
 	}
 	if strings.Contains(html, "fuaran-break-inside-avoid") {
@@ -49,7 +49,7 @@ func TestAnUndeclaredContainerEmitsNoPagedClass(t *testing.T) {
 	html := renderCorpusNode(t, "box-keep-together-1")
 	// The three markdown children inside the card declare nothing, and neither
 	// does the card's own body div.
-	if strings.Contains(html, `<div class="fuaran-card-body fuaran`) {
+	if strings.Contains(html, `fuaran-card-body fuaran-break-`) {
 		t.Errorf("the card body is not the declaring container and must carry no paged class:\n%s", html)
 	}
 	if n := strings.Count(html, "fuaran-break-"); n != 1 {

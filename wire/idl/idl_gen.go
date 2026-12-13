@@ -3,7 +3,7 @@
 package idl
 
 // SourceSHA256 is the SHA-256 of the idl.json bytes this file was generated from.
-const SourceSHA256 = "550b6a650392ba6517e09a5764e85d933b56c5c8624509c8682b9efe851910a6"
+const SourceSHA256 = "fb79beda4146656ed42378b654f9e7d1d2635cb9f01be4a3bb619b0b29f93e51"
 
 // SourceVersion is the idl.json format version.
 const SourceVersion = 1
@@ -18,7 +18,7 @@ var (
 		{Name: "children", Optionality: Required, Type: Type{Kind: TList, Elem: &Type{Kind: TNode}}},
 		{Name: "heading", Optionality: Optional, Type: Type{Kind: TUnion, Name: "TextSource"}},
 		{Name: "layout", Optionality: Required, Type: Type{Kind: TUnion, Name: "BoxLayout"}},
-		{Name: "role", Optionality: Required, Type: Type{Kind: TEnum, Name: "BoxRole"}},
+		{Name: "role", Optionality: OmitDefault, Default: "\"Group\"", Type: Type{Kind: TEnum, Name: "BoxRole"}},
 		{Name: "keepTogether", Optionality: OmitDefault, Default: "false", Type: Type{Kind: TBool}},
 		{Name: "breakBefore", Optionality: OmitDefault, Default: "false", Type: Type{Kind: TBool}},
 	}}
@@ -104,6 +104,10 @@ var (
 		{Name: "heading", Optionality: Required, Type: Type{Kind: TUnion, Name: "TextSource"}},
 		{Name: "onToggle", Optionality: Optional, Type: Type{Kind: TFn, Wire: "<closure>"}},
 		{Name: "open", Optionality: Required, Type: Type{Kind: TUnion, Name: "Binding", Args: []Type{{Kind: TBool}}}},
+	}}
+	KindDivider = Kind{Tag: "Divider", Category: "Display", Fields: []Field{
+		{Name: "label", Optionality: Optional, Type: Type{Kind: TUnion, Name: "TextSource"}},
+		{Name: "orientation", Optionality: OmitDefault, Default: "\"Horizontal\"", Type: Type{Kind: TEnum, Name: "Orientation"}},
 	}}
 	KindDrawing = Kind{Tag: "Drawing", Category: "Display", Fields: []Field{
 		{Name: "description", Optionality: Optional, Type: Type{Kind: TUnion, Name: "TextSource"}},
@@ -343,7 +347,7 @@ var (
 var (
 	EnumAppearance          = Enum{Name: "Appearance", Cases: []string{"Auto", "Plain", "Subtle", "Outline", "Solid"}}
 	EnumBadgeVariant        = Enum{Name: "BadgeVariant", Cases: []string{"Neutral", "Brand", "Success", "Warning", "Critical", "Info"}}
-	EnumBoxRole             = Enum{Name: "BoxRole", Cases: []string{"Dashboard", "Card", "Group", "Separator"}}
+	EnumBoxRole             = Enum{Name: "BoxRole", Cases: []string{"Group", "Section", "Main", "Navigation", "Aside", "Header", "Footer"}}
 	EnumButtonVariant       = Enum{Name: "ButtonVariant", Cases: []string{"Primary", "Secondary", "Tertiary", "Destructive"}}
 	EnumCaptureSource       = Enum{Name: "CaptureSource", Cases: []string{"Camera", "Microphone"}}
 	EnumChannelDirection    = Enum{Name: "ChannelDirection", Cases: []string{"OutOnly", "TwoWay"}}
@@ -1280,7 +1284,7 @@ var NodeFields = []Field{
 }
 
 // Kinds is every NodeKind row, in idl.json order.
-var Kinds = []*Kind{&KindBadge, &KindBox, &KindButton, &KindCallout, &KindChart, &KindCodeBlock, &KindCustom, &KindDataGrid, &KindDisclosure, &KindDrawing, &KindEmbed, &KindErrorBoundary, &KindFact, &KindFileUpload, &KindFilters, &KindForm, &KindFragmentDecl, &KindFragmentRef, &KindHeading, &KindIcon, &KindImage, &KindLabelValueRow, &KindLink, &KindList, &KindMap, &KindMarkdown, &KindMath, &KindMedia, &KindMetric, &KindModal, &KindMount, &KindProgress, &KindScrollArea, &KindSelect, &KindSkeleton, &KindSparkline, &KindSplitPanel, &KindStepper, &KindSummaryList, &KindSwitch, &KindTabs, &KindText, &KindToast, &KindTree}
+var Kinds = []*Kind{&KindBadge, &KindBox, &KindButton, &KindCallout, &KindChart, &KindCodeBlock, &KindCustom, &KindDataGrid, &KindDisclosure, &KindDivider, &KindDrawing, &KindEmbed, &KindErrorBoundary, &KindFact, &KindFileUpload, &KindFilters, &KindForm, &KindFragmentDecl, &KindFragmentRef, &KindHeading, &KindIcon, &KindImage, &KindLabelValueRow, &KindLink, &KindList, &KindMap, &KindMarkdown, &KindMath, &KindMedia, &KindMetric, &KindModal, &KindMount, &KindProgress, &KindScrollArea, &KindSelect, &KindSkeleton, &KindSparkline, &KindSplitPanel, &KindStepper, &KindSummaryList, &KindSwitch, &KindTabs, &KindText, &KindToast, &KindTree}
 
 // Enums is every enum row, in idl.json order.
 var Enums = []*Enum{&EnumAppearance, &EnumBadgeVariant, &EnumBoxRole, &EnumButtonVariant, &EnumCaptureSource, &EnumChannelDirection, &EnumChartDataLabels, &EnumChartKind, &EnumChartLegendPosition, &EnumChartXScale, &EnumCompareOp, &EnumCurveMethod, &EnumDateStyle, &EnumDateTimeVariant, &EnumDeterminismSource, &EnumDurationStyle, &EnumDurationUnit, &EnumEmbedPermission, &EnumEmphasis, &EnumFileReadEncoding, &EnumFontVoice, &EnumHashStrictness, &EnumHeadingVariant, &EnumHostEffect, &EnumIconSize, &EnumImageAspect, &EnumImageFit, &EnumImageLoading, &EnumImageVariant, &EnumLinkProtection, &EnumLiveRegionKind, &EnumMathDisplay, &EnumModalityKind, &EnumMotion, &EnumNavigateTarget, &EnumOrientation, &EnumRelativeTimeUnit, &EnumScrollOrientation, &EnumSortDirection, &EnumStyleRole, &EnumStyleWeight, &EnumSurfaceRole, &EnumTextAnchor, &EnumTextDirection, &EnumTextFormat, &EnumTimeGrain, &EnumTimeStyle, &EnumToneVariant, &EnumTrackKind, &EnumTrendPolarity}

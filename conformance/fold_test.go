@@ -418,7 +418,7 @@ func nodeTone(n wire.Node) string {
 // dashboard" — inspects the root node only (mirrors the sibling walkers).
 func gatedValidator(tree wire.Node) []mergeDefect {
 	role, _ := tree.Kind.Fields["role"].(wire.Str)
-	if tree.Kind.Tag != "Box" || role != "Dashboard" {
+	if tree.Kind.Tag != "Box" || role != "Section" {
 		return nil
 	}
 	var brand []wire.Node

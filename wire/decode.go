@@ -5155,10 +5155,10 @@ func decodeColumnCount(w *walkState, raw any, path string) Value {
 	return Int(cols)
 }
 
-func decodeBox(w *walkState, obj map[string]any, path string) Obj {
+func decodeBoxWithRole(w *walkState, obj map[string]any, path string, roleDec fieldDecoder) Obj {
 	s := newKindSpec(w, obj, path, &idl.KindBox)
 	s.field("children", decodeChildren)
-	s.field("role", enumDecoder(boxRoleCases, "role", noAliases))
+	s.field("role", roleDec)
 	s.field("layout", decodeBoxLayout)
 	// `title` aliases `heading` (the web prior for a card's caption).
 	s.field("heading", decodeTextSource, "title")
@@ -5173,6 +5173,14 @@ func decodeBox(w *walkState, obj map[string]any, path string) Obj {
 	return s.build("Box")
 }
 
+func decodeBox(w *walkState, obj map[string]any, path string) Obj {
+	return decodeBoxWithRole(w, obj, path, enumDecoder(boxRoleCases, "role", noAliases))
+}
+
+func decodeBoxLegacy(w *walkState, obj map[string]any, path string) Obj {
+	return decodeBoxWithRole(w, obj, path, func(_ *walkState, _ any, _ string) Value { return Str("Group") })
+}
+
 // armBox — Box decodes with its own reader (decodeBox).
 func (handArms) armBox(w *walkState, obj map[string]any, path string) Obj {
 	return decodeBox(w, obj, path)
@@ -5180,10 +5188,45 @@ func (handArms) armBox(w *walkState, obj map[string]any, path string) Obj {
 
 // ── Kind / style / state / node envelope ────────────────────────────────────
 
-func decodeKind(w *walkState, raw any, path string) Obj {
+func decodeKindWithLowering(w *walkState, raw any, path string) (Obj, bool) {
 	obj := expectObject(raw, path)
 	tag := dispatch(obj, path, knownKinds, CodeWrongNodeKind)
-	return dispatchKindArm(handArms{}, w, tag, obj, path)
+	if tag == "Box" {
+		if roleRaw, ok := obj["role"]; ok {
+			if legacyRole, ok := roleRaw.(string); ok && (legacyRole == "Card" || legacyRole == "Dashboard" || legacyRole == "Separator") {
+				boxKind := decodeBoxLegacy(w, obj, path)
+				switch legacyRole {
+				case "Separator":
+					if childrenArr, ok := boxKind.Fields["children"].(Arr); ok && len(childrenArr) > 0 {
+						fail(CodeWrongType, path+".children", "empty children list when lowering legacy BoxRole.Separator to NodeKind.Divider")
+					}
+					divFields := make(map[string]Value, 2)
+					if heading, ok := boxKind.Fields["heading"]; ok {
+						divFields["label"] = heading
+					}
+					if layout, ok := boxKind.Fields["layout"].(Obj); ok && layout.Tag == "Flex" {
+						if dir, ok := layout.Fields["direction"].(Str); ok && dir == "Vertical" {
+							divFields["orientation"] = Str("Vertical")
+						}
+					}
+					return Obj{Tag: "Divider", Fields: divFields}, false
+				case "Dashboard":
+					boxKind.Fields["layout"] = Obj{Tag: "Auto"}
+					boxKind.Fields["role"] = Str("Section")
+					return boxKind, false
+				case "Card":
+					boxKind.Fields["role"] = Str("Section")
+					return boxKind, true
+				}
+			}
+		}
+	}
+	return dispatchKindArm(handArms{}, w, tag, obj, path), false
+}
+
+func decodeKind(w *walkState, raw any, path string) Obj {
+	kind, _ := decodeKindWithLowering(w, raw, path)
+	return kind
 }
 
 // styleMember is one SemanticStyle member: its wire name, its per-field
@@ -5372,7 +5415,7 @@ func decodeNodeValue(w *walkState, raw any, path string) Node {
 	if !ok {
 		fail(CodeMissingField, path+".kind", "missing required field 'kind'")
 	}
-	kind := decodeKind(w, rawKind, path+".kind")
+	kind, legacyCard := decodeKindWithLowering(w, rawKind, path+".kind")
 
 	extras := make(map[string]Value)
 	if raw, ok := obj["state"]; ok {
@@ -5384,6 +5427,24 @@ func decodeNodeValue(w *walkState, raw any, path string) Node {
 		if style := decodeStyle(w, raw, path+".style"); len(style.Fields) > 0 {
 			extras["style"] = style
 		}
+	}
+	if legacyCard {
+		var styleFields map[string]Value
+		if existing, ok := extras["style"].(Obj); ok {
+			styleFields = make(map[string]Value, len(existing.Fields)+2)
+			for k, v := range existing.Fields {
+				styleFields[k] = v
+			}
+		} else {
+			styleFields = make(map[string]Value, 2)
+		}
+		if _, ok := styleFields["surface"]; !ok {
+			styleFields["surface"] = Str("Region")
+		}
+		if _, ok := styleFields["appearance"]; !ok {
+			styleFields["appearance"] = Str("Outline")
+		}
+		extras["style"] = Obj{Fields: styleFields}
 	}
 	if raw, ok := obj["accessibility"]; ok {
 		extras["accessibility"] = decodeAccessibility(w, raw, path+".accessibility")

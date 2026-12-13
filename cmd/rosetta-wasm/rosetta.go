@@ -64,7 +64,9 @@ func flexBox(id, direction string, wrap bool, role string, heading string, child
 	fields := map[string]wire.Value{
 		"children": wire.Arr(children),
 		"layout":   wire.Obj{Tag: "Flex", Fields: layout},
-		"role":     wire.Str(role),
+	}
+	if role != "" && role != "Group" {
+		fields["role"] = wire.Str(role)
 	}
 	if heading != "" {
 		fields["heading"] = wire.Str(heading)
@@ -81,7 +83,7 @@ func exemplar(h holes) wire.Node {
 		metric("rosetta-m-b", h.LabelB, h.ValueB),
 		metric("rosetta-m-c", h.LabelC, h.ValueC),
 	)
-	return flexBox("rosetta-root", "Vertical", false, "Dashboard", "Revenue snapshot", strip)
+	return flexBox("rosetta-root", "Vertical", false, "Section", "Revenue snapshot", strip)
 }
 
 // encodeFromHoles parses the six-scalar holes JSON, builds the exemplar tree, and
