@@ -177,6 +177,8 @@ const (
 	// its stated value in the table. 32 MiB leaves about 335 bytes per node
 	// there.
 	MaxDocumentBytes = 33554432
+	// MaxMarkdownDepth bounds nested markdown blocks, links, images and emphasis runs (§21.10).
+	MaxMarkdownDepth = 32
 )
 
 // walkState carries one decode call's §21 counters. Created per call, threaded
@@ -195,10 +197,12 @@ const (
 // node bound would already have refused. Counted separately, held to the same
 // MaxNodeDepth ceiling, on the `TreeOp.Batch` precedent.
 type walkState struct {
-	nodeDepth int
-	nodes     int
-	opDepth   int
-	itemDepth int
+	nodeDepth    int
+	nodes        int
+	opDepth      int
+	itemDepth    int
+	bindingDepth int
+	shapeDepth   int
 	// kept, when non-nil, records every undeclared member the decode keeps
 	// (§15.8), against the innermost node being decoded (nodeAt). KeptMembers
 	// sets it; an ordinary decode leaves it nil and pays nothing for it.
@@ -265,6 +269,34 @@ func (w *walkState) enterItem(path string) {
 }
 
 func (w *walkState) exitItem() { w.itemDepth-- }
+
+func (w *walkState) enterBinding(path string) {
+	if w.bindingDepth >= MaxNodeDepth {
+		failExpecting(
+			CodeLimitExceeded,
+			path,
+			"binding nesting deeper than the wire limit MaxNodeDepth = "+itoa(MaxNodeDepth),
+			"bindings nesting no more than "+itoa(MaxNodeDepth)+" levels deep",
+		)
+	}
+	w.bindingDepth++
+}
+
+func (w *walkState) exitBinding() { w.bindingDepth-- }
+
+func (w *walkState) enterShape(path string) {
+	if w.shapeDepth >= MaxNodeDepth {
+		failExpecting(
+			CodeLimitExceeded,
+			path,
+			"shape group nesting deeper than the wire limit MaxNodeDepth = "+itoa(MaxNodeDepth),
+			"shapes nesting no more than "+itoa(MaxNodeDepth)+" levels deep",
+		)
+	}
+	w.shapeDepth++
+}
+
+func (w *walkState) exitShape() { w.shapeDepth-- }
 
 // checkShape bounds syntactic depth, string length and array/object width over
 // the already-parsed document.

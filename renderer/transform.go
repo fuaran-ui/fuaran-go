@@ -130,7 +130,11 @@ func normaliseLiveRows(v wire.Value) wire.Value {
 // rows). A non-tabular value is an error, so the caller renders absence
 // rather than a wrong value.
 func liveInputTable(obj wire.Obj, sources BindingSources) (dataframe.Table, error) {
-	v, err := resolveBinding(obj, sources)
+	return liveInputTableDepth(obj, sources, 1)
+}
+
+func liveInputTableDepth(obj wire.Obj, sources BindingSources, depth int) (dataframe.Table, error) {
+	v, err := resolveBindingDepth(obj, sources, depth)
 	if err != nil {
 		// Phase 1667 — an ERROR is not the unwritten store the fallback below
 		// is for: falling back to the carried snapshot there is right because the
@@ -191,6 +195,13 @@ func resolveSource(source wire.Value, sources BindingSources) (wire.Value, error
 // evaluator error is returned as an error, so the caller renders absence rather
 // than a wrong value.
 func evalTransformFrame(t wire.Obj, sources BindingSources) (dataframe.Table, error) {
+	return evalTransformFrameDepth(t, sources, 1)
+}
+
+func evalTransformFrameDepth(t wire.Obj, sources BindingSources, depth int) (dataframe.Table, error) {
+	if depth > wire.MaxNodeDepth {
+		return dataframe.Table{}, resolutionFailure{ErrBindingDepthExceeded}
+	}
 	srcVal, ok := t.Fields["source"]
 	if !ok {
 		return dataframe.Table{}, fmt.Errorf("transform binding has no source")
@@ -200,7 +211,7 @@ func evalTransformFrame(t wire.Obj, sources BindingSources) (dataframe.Table, er
 		// Phase 818 — a preserved LIVE source: evaluate over the current data
 		// (host-seeded store value, else the initial snapshot).
 		var lerr error
-		input, lerr = liveInputTable(live, sources)
+		input, lerr = liveInputTableDepth(live, sources, depth+1)
 		if lerr != nil {
 			return dataframe.Table{}, lerr
 		}
@@ -236,7 +247,7 @@ func evalTransformFrame(t wire.Obj, sources BindingSources) (dataframe.Table, er
 		pipeline = decoded
 	}
 
-	env, listEnv, unbound, perr := resolveTransformParams(t.Fields["params"], sources)
+	env, listEnv, unbound, perr := resolveTransformParamsDepth(t.Fields["params"], sources, depth+1)
 	if perr != nil {
 		return dataframe.Table{}, perr
 	}
@@ -280,6 +291,14 @@ func resolveTransformParams(
 	paramsVal wire.Value,
 	sources BindingSources,
 ) (map[string]dataframe.Cell, map[string][]dataframe.Cell, map[string]bool, error) {
+	return resolveTransformParamsDepth(paramsVal, sources, 1)
+}
+
+func resolveTransformParamsDepth(
+	paramsVal wire.Value,
+	sources BindingSources,
+	depth int,
+) (map[string]dataframe.Cell, map[string][]dataframe.Cell, map[string]bool, error) {
 	env := map[string]dataframe.Cell{}
 	listEnv := map[string][]dataframe.Cell{}
 	unbound := map[string]bool{}
@@ -296,7 +315,7 @@ func resolveTransformParams(
 		if !ok {
 			continue
 		}
-		resolved, err := resolveBinding(p.Fields["from"], sources)
+		resolved, err := resolveBindingDepth(p.Fields["from"], sources, depth)
 		if err != nil {
 			// Phase 1667 — an ERROR is not the UNBOUND below. Unbound is
 			// lenient on purpose (a filter step naming it is pruned, so the
@@ -424,7 +443,14 @@ const (
 // everything a slot needs about an unevaluable pipeline, and a resolution
 // failure is a fact about the document that no outcome can carry.
 func evalScalarTransform(t wire.Obj, sources BindingSources) (wire.Value, scalarOutcome, error) {
-	table, err := evalTransformFrame(t, sources)
+	return evalScalarTransformDepth(t, sources, 1)
+}
+
+func evalScalarTransformDepth(t wire.Obj, sources BindingSources, depth int) (wire.Value, scalarOutcome, error) {
+	if depth > wire.MaxNodeDepth {
+		return nil, scalarError, ErrBindingDepthExceeded
+	}
+	table, err := evalTransformFrameDepth(t, sources, depth)
 	if err != nil {
 		return nil, scalarError, asResolutionFailure(err)
 	}
@@ -482,22 +508,29 @@ func trailingGlobalCount(t wire.Obj) bool {
 // other binding resolves via resolveBinding then stringifies — so a
 // `Selection.defaultValue` in a text slot renders resolved (Phase 629).
 func resolveScalarText(binding wire.Value, sources BindingSources) (string, bool, error) {
+	return resolveScalarTextDepth(binding, sources, 1)
+}
+
+func resolveScalarTextDepth(binding wire.Value, sources BindingSources, depth int) (string, bool, error) {
+	if depth > wire.MaxNodeDepth {
+		return "", false, ErrBindingDepthExceeded
+	}
 	if e, ok := exprBinding(binding); ok {
 		// Phase 1534 — the scalar expression, through the same 1x1 law.
-		cell, outcome, err := evalScalarTransform(e, sources)
+		cell, outcome, err := evalScalarTransformDepth(e, sources, depth)
 		if outcome == scalarResolved {
 			return displayString(cell), true, err
 		}
 		return "", false, err
 	}
 	if t, ok := transformBinding(binding); ok {
-		cell, outcome, err := evalScalarTransform(t, sources)
+		cell, outcome, err := evalScalarTransformDepth(t, sources, depth)
 		if outcome == scalarResolved {
 			return displayString(cell), true, err
 		}
 		return "", false, err
 	}
-	v, err := resolveBindingAt(binding, sources, idl.TStr)
+	v, err := resolveBindingAtDepth(binding, sources, idl.TStr, depth)
 	if v != nil {
 		return displayString(v), true, err
 	}
@@ -518,8 +551,15 @@ func resolveScalarText(binding wire.Value, sources BindingSources) (string, bool
 // spellings (isNull, =, not), so refusing costs an author nothing but the
 // explicit operator.
 func resolveScalarBool(binding wire.Value, sources BindingSources) (bool, bool, error) {
+	return resolveScalarBoolDepth(binding, sources, 1)
+}
+
+func resolveScalarBoolDepth(binding wire.Value, sources BindingSources, depth int) (bool, bool, error) {
+	if depth > wire.MaxNodeDepth {
+		return false, false, ErrBindingDepthExceeded
+	}
 	if e, ok := exprBinding(binding); ok {
-		cell, outcome, err := evalScalarTransform(e, sources)
+		cell, outcome, err := evalScalarTransformDepth(e, sources, depth)
 		if outcome != scalarResolved {
 			return false, false, err
 		}
@@ -527,14 +567,14 @@ func resolveScalarBool(binding wire.Value, sources BindingSources) (bool, bool, 
 		return bool(b), isBool, err
 	}
 	if t, ok := transformBinding(binding); ok {
-		cell, outcome, err := evalScalarTransform(t, sources)
+		cell, outcome, err := evalScalarTransformDepth(t, sources, depth)
 		if outcome != scalarResolved {
 			return false, false, err
 		}
 		b, isBool := cell.(wire.Bool)
 		return bool(b), isBool, err
 	}
-	resolved, err := resolveBindingAt(binding, sources, idl.TBool)
+	resolved, err := resolveBindingAtDepth(binding, sources, idl.TBool, depth)
 	b, ok := resolved.(wire.Bool)
 	return bool(b), ok, err
 }
@@ -632,11 +672,18 @@ func selectSwitchCase(cases wire.Value, selector string, selectorResolved bool, 
 // every other binding resolves via resolveBinding unchanged, so non-Transform
 // slots keep their established behaviour.
 func resolveScalarNumber(binding wire.Value, sources BindingSources) (wire.Value, error) {
+	return resolveScalarNumberDepth(binding, sources, 1)
+}
+
+func resolveScalarNumberDepth(binding wire.Value, sources BindingSources, depth int) (wire.Value, error) {
+	if depth > wire.MaxNodeDepth {
+		return nil, ErrBindingDepthExceeded
+	}
 	if e, ok := exprBinding(binding); ok {
 		// Phase 1534 — the scalar expression. Admitted only when numeric, on the
 		// same rule the Transform arm below follows: a text / bool / date cell in
 		// a numeric slot renders absence, never a wrong number.
-		cell, outcome, err := evalScalarTransform(e, sources)
+		cell, outcome, err := evalScalarTransformDepth(e, sources, depth)
 		if outcome != scalarResolved {
 			return nil, err
 		}
@@ -647,7 +694,7 @@ func resolveScalarNumber(binding wire.Value, sources BindingSources) (wire.Value
 		return nil, err
 	}
 	if t, ok := transformBinding(binding); ok {
-		cell, outcome, err := evalScalarTransform(t, sources)
+		cell, outcome, err := evalScalarTransformDepth(t, sources, depth)
 		if outcome != scalarResolved {
 			return nil, err
 		}
@@ -657,5 +704,5 @@ func resolveScalarNumber(binding wire.Value, sources BindingSources) (wire.Value
 		}
 		return nil, err
 	}
-	return resolveBindingAt(binding, sources, idl.TFloat)
+	return resolveBindingAtDepth(binding, sources, idl.TFloat, depth)
 }

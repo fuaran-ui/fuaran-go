@@ -1099,6 +1099,8 @@ const (
 // pre-429 typed slots onto it is a behaviour change of its own, each pinned by
 // its own vectors (the rows slot by fuaran#665, the options slots by Phase 2925).
 func decodeBindingTyped(w *walkState, raw any, path string, parse staticParser, reading defaultReading) Value {
+	w.enterBinding(path)
+	defer w.exitBinding()
 	// An untyped default is carried as the document wrote it (WIRE_FORMAT §5,
 	// ruled 2026-11-30), with §15.8 rule 3 applied inside it: nil when it is,
 	// or still holds, a null, and so is no default.
@@ -2687,6 +2689,8 @@ func decodeCurveCommandArray(w *walkState, raw any, path string) Value {
 }
 
 func decodeShape(w *walkState, raw any, path string) Value {
+	w.enterShape(path)
+	defer w.exitShape()
 	obj := expectObject(raw, path)
 	tag := dispatch(obj, path, shapeCases, CodeUnknownDUCase)
 	s := newCaseSpec(w, obj, path, &idl.UnionShape, tag)

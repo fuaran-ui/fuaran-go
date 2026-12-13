@@ -98,6 +98,10 @@ const decodedComputedMessage = "Binding.Computed has no wire projection (decoded
 // so a caller can classify it with errors.Is without matching on the message.
 var ErrDecodedComputed = errors.New(decodedComputedMessage)
 
+// ErrBindingDepthExceeded is the resolution error when nested Binding evaluation
+// exceeds wire.MaxNodeDepth = 24 (§21.5 / §21.12).
+var ErrBindingDepthExceeded = errors.New("binding nesting exceeds the wire limit MaxNodeDepth = 24")
+
 // resolutionFailure marks an error that came from BINDING RESOLUTION rather than
 // from the compute evaluator, and the distinction decides whether a seam reports
 // it or renders absence.
@@ -170,6 +174,13 @@ func renderText(text wire.Value, sources BindingSources) (string, error) {
 // → its declared defaultValue (Phase 629; State added by fuaran#1064);
 // otherwise nil (the "NotResolved" branch).
 func resolveBinding(binding wire.Value, sources BindingSources) (wire.Value, error) {
+	return resolveBindingDepth(binding, sources, 1)
+}
+
+func resolveBindingDepth(binding wire.Value, sources BindingSources, depth int) (wire.Value, error) {
+	if depth > wire.MaxNodeDepth {
+		return nil, ErrBindingDepthExceeded
+	}
 	obj, ok := binding.(wire.Obj)
 	if !ok {
 		return nil, nil
@@ -177,12 +188,18 @@ func resolveBinding(binding wire.Value, sources BindingSources) (wire.Value, err
 	if obj.Tag == "Static" {
 		return obj.Fields["value"], nil
 	}
+	if obj.Tag == "Local" {
+		if initialFrom, ok := obj.Fields["initialFrom"]; ok {
+			return resolveBindingDepth(initialFrom, sources, depth+1)
+		}
+		return nil, nil
+	}
 	// Phase 1534 — the scalar expression in a slot with no coercion. A null
 	// result, and a failed evaluation, are both nil here: this seam has no error
 	// channel, and a text or numeric slot goes through resolveScalar* above,
 	// which distinguishes them.
 	if e, ok := exprBinding(obj); ok {
-		cell, outcome, err := evalScalarTransform(e, sources)
+		cell, outcome, err := evalScalarTransformDepth(e, sources, depth)
 		if outcome == scalarResolved {
 			return cell, err
 		}
@@ -227,7 +244,7 @@ func resolveBinding(binding wire.Value, sources BindingSources) (wire.Value, err
 	// locale-INDEPENDENT cases render; see formatProjection for which, and why
 	// the rest resolve to absence on this host.
 	if obj.Tag == "Format" {
-		return formatProjection(obj, sources)
+		return formatProjectionDepth(obj, sources, depth)
 	}
 	if key, ok := bindingKey(obj); ok {
 		if v, found := sources.Values[key]; found {
@@ -276,6 +293,13 @@ func resolveBinding(binding wire.Value, sources BindingSources) (wire.Value, err
 // VALUE*, rule 2; ruled 2026-12-03). A written value is the host's and is
 // returned as resolveBinding returns it.
 func resolveBindingAt(binding wire.Value, sources BindingSources, slot idl.TypeKind) (wire.Value, error) {
+	return resolveBindingAtDepth(binding, sources, slot, 1)
+}
+
+func resolveBindingAtDepth(binding wire.Value, sources BindingSources, slot idl.TypeKind, depth int) (wire.Value, error) {
+	if depth > wire.MaxNodeDepth {
+		return nil, ErrBindingDepthExceeded
+	}
 	if obj, ok := binding.(wire.Obj); ok && (obj.Tag == "State" || obj.Tag == "Filter" || obj.Tag == "Selection") {
 		if declared, has := obj.Fields["defaultValue"]; has {
 			key, keyed := bindingKey(obj)
@@ -287,7 +311,7 @@ func resolveBindingAt(binding wire.Value, sources BindingSources, slot idl.TypeK
 			}
 		}
 	}
-	return resolveBinding(binding, sources)
+	return resolveBindingDepth(binding, sources, depth)
 }
 
 // resolveAt is the renderer's view of resolveBindingAt, on resolve's pattern.
@@ -586,11 +610,15 @@ func ResolveLocaleTag(binding wire.Value, sources BindingSources) (string, bool)
 // follows Intl.RelativeTimeFormat's: negative is the past. An unset or
 // unreadable host instant is ABSENCE, for exactly the reason Binding.Now gives.
 func formatProjection(binding wire.Obj, sources BindingSources) (wire.Value, error) {
+	return formatProjectionDepth(binding, sources, 1)
+}
+
+func formatProjectionDepth(binding wire.Obj, sources BindingSources, depth int) (wire.Value, error) {
 	fmtObj, ok := binding.Fields["format"].(wire.Obj)
 	if !ok || !localeIndependentFormats[fmtObj.Tag] {
 		return nil, nil
 	}
-	source, err := resolveScalarNumber(binding.Fields["source"], sources)
+	source, err := resolveScalarNumberDepth(binding.Fields["source"], sources, depth+1)
 	if err != nil {
 		return nil, err
 	}
