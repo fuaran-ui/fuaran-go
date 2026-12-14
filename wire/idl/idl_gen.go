@@ -3,7 +3,7 @@
 package idl
 
 // SourceSHA256 is the SHA-256 of the idl.json bytes this file was generated from.
-const SourceSHA256 = "16288ea403574787bcd005a35aa0072b3f7a18424b31cb27f95111d483a54199"
+const SourceSHA256 = "9f5d67695ae073aaafd4907f905d9ebaeca29a11d056058602e21c4ab982efec"
 
 // SourceVersion is the idl.json format version.
 const SourceVersion = 1
@@ -20,6 +20,7 @@ var (
 		{Name: "role", Optionality: OmitDefault, Default: "\"Group\"", Type: Type{Kind: TEnum, Name: "BoxRole"}},
 		{Name: "keepTogether", Optionality: OmitDefault, Default: "false", Type: Type{Kind: TBool}},
 		{Name: "breakBefore", Optionality: OmitDefault, Default: "false", Type: Type{Kind: TBool}},
+		{Name: "themeScope", Optionality: Optional, Type: Type{Kind: TMap, Elem: &Type{Kind: TStr}}},
 	}}
 	KindButton = Kind{Tag: "Button", Category: "Input", Fields: []Field{
 		{Name: "label", Optionality: Required, Type: Type{Kind: TUnion, Name: "TextSource"}},
@@ -118,7 +119,8 @@ var (
 	KindEmbed = Kind{Tag: "Embed", Category: "Display", Fields: []Field{
 		{Name: "aspectRatio", Optionality: OmitDefault, Default: "\"Natural\"", Type: Type{Kind: TEnum, Name: "ImageAspect"}},
 		{Name: "permissions", Optionality: OmitDefault, Default: "[]", Type: Type{Kind: TList, Elem: &Type{Kind: TEnum, Name: "EmbedPermission"}}},
-		{Name: "src", Optionality: Required, Type: Type{Kind: TUnion, Name: "Binding", Args: []Type{{Kind: TStr}}}},
+		{Name: "src", Optionality: Optional, Type: Type{Kind: TUnion, Name: "Binding", Args: []Type{{Kind: TStr}}}},
+		{Name: "srcDoc", Optionality: Optional, Type: Type{Kind: TStr}},
 		{Name: "title", Optionality: Required, Type: Type{Kind: TUnion, Name: "TextSource"}},
 	}}
 	KindErrorBoundary = Kind{Tag: "ErrorBoundary", Category: "Meta", Fields: []Field{

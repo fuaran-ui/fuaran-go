@@ -798,13 +798,20 @@ func asBinding(value wire.Value) wire.Value {
 // decode could have produced.
 func writeReached(row *idl.Field, value wire.Value, n wire.Node) fieldOutcome {
 	fields := make(map[string]wire.Value, len(n.Kind.Fields))
+	_, isNull := value.(wire.Null)
 	for k, v := range n.Kind.Fields {
-		if k != row.Name {
-			fields[k] = v
+		if k == row.Name {
+			continue
 		}
+		if n.Kind.Tag == "Embed" && !isNull {
+			if (row.Name == "srcDoc" && k == "src") || (row.Name == "src" && k == "srcDoc") {
+				continue
+			}
+		}
+		fields[k] = v
 	}
 	text, err := wire.EncodeNode(wire.Node{ID: n.ID, Kind: wire.Obj{Tag: n.Kind.Tag, Fields: fields}, Extras: n.Extras})
-	if _, isNull := value.(wire.Null); err == nil && !isNull {
+	if err == nil && !isNull {
 		text, err = withRawMember(text, row.Name, value)
 	}
 	var decoded wire.Node
@@ -908,6 +915,11 @@ func replaceBindingSlot(slot string, binding wire.Value, kind wire.Obj) (wire.Ob
 		}
 		out := withKindField(kind, camel, binding)
 		delete(out.Fields, "stateKey")
+		return out, camel, true
+	}
+	if kind.Tag == "Embed" && camel == "src" {
+		out := withKindField(kind, camel, binding)
+		delete(out.Fields, "srcDoc")
 		return out, camel, true
 	}
 	return withKindField(kind, camel, binding), camel, true

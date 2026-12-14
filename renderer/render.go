@@ -737,6 +737,8 @@ func (r *renderer) box(_ wire.Node, fields map[string]wire.Value) string {
 		}
 	}
 
+	themeStyle, themeAttrs := sanitizeThemeScope(fields["themeScope"])
+
 	if heading, ok := fields["heading"]; ok {
 		header := textElement("header", []attr{{"class", "fuaran-card-heading"}}, r.text(heading))
 		bodyAttrs := []attr{{"class", "fuaran-card-body " + layoutClass}}
@@ -745,14 +747,28 @@ func (r *renderer) box(_ wire.Node, fields map[string]wire.Value) string {
 		}
 		bodyAttrs = append(bodyAttrs, extraAttrs...)
 		body := element("div", bodyAttrs, r.childrenHTML(fields))
-		return element(roleTag, []attr{{"class", roleClass + brk}}, header+body)
+		outerAttrs := []attr{{"class", roleClass + brk}}
+		if themeStyle != "" {
+			outerAttrs = append(outerAttrs, attr{"style", themeStyle})
+		}
+		outerAttrs = append(outerAttrs, themeAttrs...)
+		return element(roleTag, outerAttrs, header+body)
 	}
 
+	combinedStyle := inlineStyle
+	if themeStyle != "" {
+		if combinedStyle != "" {
+			combinedStyle = themeStyle + ";" + combinedStyle
+		} else {
+			combinedStyle = themeStyle
+		}
+	}
 	attrs := []attr{{"class", roleClass + " " + layoutClass + brk}}
-	if inlineStyle != "" {
-		attrs = append(attrs, attr{"style", inlineStyle})
+	if combinedStyle != "" {
+		attrs = append(attrs, attr{"style", combinedStyle})
 	}
 	attrs = append(attrs, extraAttrs...)
+	attrs = append(attrs, themeAttrs...)
 	return element(roleTag, attrs, r.childrenHTML(fields))
 }
 
@@ -1790,6 +1806,19 @@ func embedAspectClass(v wire.Value) string {
 //   - A REFUSED SOURCE OMITS THE ATTRIBUTE ENTIRELY. See
 //     SanitizeEmbedSrcForEgress for why this one refusal does not substitute.
 func (r *renderer) embed(fields map[string]wire.Value, semanticAttrs []attr) string {
+	if rawDoc, hasDoc := fields["srcDoc"].(wire.Str); hasDoc {
+		attrs := []attr{
+			{"class", "fuaran-embed" + embedAspectClass(fields["aspectRatio"])},
+			{"title", r.text(fields["title"])},
+			{"sandbox", ""},
+			{"loading", "lazy"},
+			{"referrerpolicy", "strict-origin-when-cross-origin"},
+			{"srcdoc", sanitizeEmbedSrcDoc(string(rawDoc))},
+		}
+		attrs = append(attrs, semanticAttrs...)
+		return element("iframe", attrs, "")
+	}
+
 	src := ""
 	if s, ok := r.resolve(fields["src"]).(wire.Str); ok {
 		src = string(s)

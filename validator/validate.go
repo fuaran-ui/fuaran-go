@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/fuaran-ui/fuaran-go/canonical"
 	"github.com/fuaran-ui/fuaran-go/ops"
 	"github.com/fuaran-ui/fuaran-go/wire"
 )
@@ -146,6 +147,10 @@ func walk(node wire.Node, path string, findings *[]Finding, seen map[string]bool
 	case "Drawing":
 		checkDrawingManipulation(node.ID, node.Kind, kindPath, findings)
 		checkDrawingHandles(node.ID, node.Kind, kindPath, findings)
+	case "Embed":
+		checkEmbed(node.ID, node.Kind, kindPath, findings)
+	case "Box":
+		checkBoxThemeScope(node.ID, node.Kind, kindPath, findings)
 	}
 
 	checkInertControl(node, node.Kind, kindPath, findings)
@@ -1342,4 +1347,103 @@ func checkMainLandmarks(root wire.Node, path string, findings *[]Finding) {
 	}
 	firstMain := ""
 	walkScope(root, path, &firstMain, 0, "")
+}
+
+func isPresentNonNull(fields map[string]wire.Value, key string) bool {
+	v, ok := fields[key]
+	if !ok {
+		return false
+	}
+	_, isNull := v.(wire.Null)
+	return !isNull
+}
+
+// checkEmbed enforces FUARAN200 (src XOR srcDoc), FUARAN201 (no permissions on
+// inline srcDoc), and FUARAN202 (safe inline HTML) (Phase 3179 / D80).
+func checkEmbed(nodeID string, kind wire.Obj, kindPath string, findings *[]Finding) {
+	hasSrc := isPresentNonNull(kind.Fields, "src")
+	hasDoc := isPresentNonNull(kind.Fields, "srcDoc")
+	if hasSrc && hasDoc {
+		*findings = append(*findings, Finding{
+			Code: "FUARAN200",
+			Path: kindPath + ".srcDoc",
+			Message: fmt.Sprintf(
+				"embed '%s' sets both src and srcDoc — specify exactly one of src (external URL binding) or srcDoc (sandboxed inline HTML) (Phase 3179)",
+				nodeID),
+			Severity: SeverityError,
+		})
+	} else if !hasSrc && !hasDoc {
+		*findings = append(*findings, Finding{
+			Code: "FUARAN200",
+			Path: kindPath + ".src",
+			Message: fmt.Sprintf(
+				"embed '%s' omits both src and srcDoc — specify exactly one of src (external URL binding) or srcDoc (sandboxed inline HTML) (Phase 3179)",
+				nodeID),
+			Severity: SeverityError,
+		})
+	}
+
+	if hasDoc {
+		if perms, ok := kind.Fields["permissions"].(wire.Arr); ok && len(perms) > 0 {
+			*findings = append(*findings, Finding{
+				Code: "FUARAN201",
+				Path: kindPath + ".permissions",
+				Message: fmt.Sprintf(
+					"embed '%s' declares non-empty permissions alongside inline srcDoc — inline document embeds are unconditionally locked down to sandbox=\"\" with no allow grants (Phase 3179)",
+					nodeID),
+				Severity: SeverityError,
+			})
+		}
+		if docStr, ok := kind.Fields["srcDoc"].(wire.Str); ok {
+			if reason, unsafe := wire.FindSrcDocUnsafeReason(string(docStr)); unsafe {
+				*findings = append(*findings, Finding{
+					Code: "FUARAN202",
+					Path: kindPath + ".srcDoc",
+					Message: fmt.Sprintf(
+						"embed '%s' inline srcDoc contains unsafe active HTML (%s) (Phase 3179)",
+						nodeID, reason),
+					Severity: SeverityError,
+				})
+			}
+		}
+	}
+}
+
+// checkBoxThemeScope enforces FUARAN203: every Box.themeScope key must match
+// ^--fuaran-[a-z0-9-]+$ and carry a non-empty safe CSS custom property value (D80).
+func checkBoxThemeScope(nodeID string, kind wire.Obj, kindPath string, findings *[]Finding) {
+	scopeObj, ok := kind.Fields["themeScope"].(wire.Obj)
+	if !ok || len(scopeObj.Fields) == 0 {
+		return
+	}
+	keys := make([]string, 0, len(scopeObj.Fields))
+	for k := range scopeObj.Fields {
+		keys = append(keys, k)
+	}
+	canonical.SortKeys(keys)
+	for _, key := range keys {
+		entryPath := kindPath + ".themeScope." + key
+		if !wire.IsFuaranCustomPropertyName(key) {
+			*findings = append(*findings, Finding{
+				Code: "FUARAN203",
+				Path: entryPath,
+				Message: fmt.Sprintf(
+					"box '%s' themeScope token '%s' must match '^--fuaran-[a-z0-9-]+$' — container theme overrides are restricted to Fuaran custom properties (Phase 3179)",
+					nodeID, key),
+				Severity: SeverityError,
+			})
+			continue
+		}
+		val, ok := scopeObj.Fields[key].(wire.Str)
+		if !ok || !wire.IsSafeThemeScopeValue(string(val)) {
+			*findings = append(*findings, Finding{
+				Code: "FUARAN203",
+				Path: entryPath,
+				Message: fmt.Sprintf(
+					"box '%s' themeScope token '%s' has an empty or unsafe CSS value (Phase 3179)",
+					nodeID, key),
+				Severity: SeverityError,
+			})
+		}
+	}
 }

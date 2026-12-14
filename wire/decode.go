@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/fuaran-ui/fuaran-go/canonical"
 	"github.com/fuaran-ui/fuaran-go/wire/idl"
@@ -4549,11 +4550,74 @@ func (handArms) armMedia(w *walkState, obj map[string]any, path string) Obj {
 // rule, so the wire-cheapest document is also the most locked-down one.
 // `aspectRatio` REUSES `ImageAspect` (the cases are pure layout ratios
 // with nothing image-specific in them) and omits at `Natural`.
+func decodeSrcDoc(w *walkState, raw any, path string) Value {
+	s, ok := raw.(string)
+	if !ok {
+		fail(CodeWrongType, path, "expected a string at "+path)
+	}
+	if utf8.RuneCountInString(s) > MaxStringLength {
+		failExpecting(
+			CodeLimitExceeded,
+			path,
+			"Embed.srcDoc exceeds the wire limit MaxStringLength = "+itoa(MaxStringLength),
+			"strings of no more than "+itoa(MaxStringLength)+" code points",
+		)
+	}
+	return Str(s)
+}
+
+func decodeThemeScopeMap(w *walkState, raw any, path string) Value {
+	obj := expectObject(raw, path)
+	fields := make(map[string]Value, len(obj))
+	for _, key := range ordinalKeys(obj) {
+		entryPath := path + "." + key
+		if !IsFuaranCustomPropertyName(key) {
+			failExpecting(
+				CodeWrongType,
+				entryPath,
+				"themeScope property name '"+key+"' must match '^--fuaran-[a-z0-9-]+$'",
+				"CSS custom property name matching '^--fuaran-[a-z0-9-]+$'",
+			)
+		}
+		val, ok := obj[key].(string)
+		if !ok {
+			fail(CodeWrongType, entryPath, "expected a string at "+entryPath)
+		}
+		if utf8.RuneCountInString(val) > MaxStringLength {
+			failExpecting(
+				CodeLimitExceeded,
+				entryPath,
+				"themeScope value for '"+key+"' exceeds MaxStringLength = "+itoa(MaxStringLength),
+				"strings of no more than "+itoa(MaxStringLength)+" code points",
+			)
+		}
+		if !IsSafeThemeScopeValue(val) {
+			failExpecting(
+				CodeWrongType,
+				entryPath,
+				"themeScope value for '"+key+"' is empty or contains unsafe CSS syntax",
+				"non-empty safe CSS custom property value",
+			)
+		}
+		fields[key] = Str(val)
+	}
+	return Obj{Fields: fields}
+}
+
 func (handArms) armEmbed(w *walkState, obj map[string]any, path string) Obj {
 	s := newKindSpec(w, obj, path, &idl.KindEmbed)
 	s.field("aspectRatio", enumDecoder(imageAspectCases, "aspectRatio", noAliases))
 	s.field("permissions", decodeEmbedPermissions)
 	s.field("src", decodeBindingString)
+	s.field("srcDoc", decodeSrcDoc)
+	_, hasSrc := s.fields["src"]
+	_, hasDoc := s.fields["srcDoc"]
+	if hasSrc && hasDoc {
+		fail(CodeWrongType, path+".srcDoc", "Embed cannot carry both src and srcDoc; specify one or the other")
+	}
+	if !hasSrc && !hasDoc {
+		fail(CodeMissingField, path+".src", "missing required field 'src' (Embed requires one of src or srcDoc)")
+	}
 	s.field("title", decodeTextSource)
 	return s.build("Embed")
 }
@@ -5154,6 +5218,7 @@ func decodeBoxWithRole(w *walkState, obj map[string]any, path string, roleDec fi
 	// truthiness read would honour `"no"`.
 	s.field("breakBefore", decodeBool)
 	s.field("keepTogether", decodeBool)
+	s.field("themeScope", decodeThemeScopeMap)
 	return s.build("Box")
 }
 
