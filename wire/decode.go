@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/fuaran-ui/fuaran-go/canonical"
 	"github.com/fuaran-ui/fuaran-go/wire/idl"
@@ -3202,7 +3203,7 @@ func placeholderMatches(kindTag string, v Value) bool {
 	// `Rating` shares `Number`'s zero placeholder: an auto-bound rating starts
 	// unrated, and the commonest one a reader sees is an average arriving
 	// through a Query binding.
-	case "Number", "RangedNumber", "Rating":
+	case "Number", "RangedNumber", "Rating", "Slider":
 		return isNumericZero(v)
 	case "Checkbox", "Toggle":
 		return isBool(v, false)
@@ -3523,6 +3524,23 @@ func decodeFormFieldKind(w *walkState, raw any, path string, ab controlAutoBind)
 		s.field("min", decodeString)
 		s.field("max", decodeString)
 		s.field("step", expectNumber)
+	case "Slider":
+		handler("onChange")
+		s.field("min", decodeFiniteSliderNumber)
+		s.field("max", decodeFiniteSliderNumber)
+		minF, _ := numericFloat(s.fields["min"])
+		maxF, _ := numericFloat(s.fields["max"])
+		if !(minF < maxF) {
+			failExpecting(
+				CodeWrongType,
+				path,
+				fmt.Sprintf("slider min (%g) must be strictly less than max (%g) at %s", minF, maxF, path),
+				"min < max",
+			)
+		}
+		s.field("step", decodePositiveSliderNumber)
+		s.field("unit", decodeString)
+		valueSlot(decodeBindingFloat)
 	default:
 		return s.build(tag)
 	}
@@ -3539,6 +3557,33 @@ func decodeRatingMax(w *walkState, raw any, path string) Value {
 		fail(CodeWrongType, path, "expected an integer scale of 1 or more at "+path)
 	}
 	return Int(n)
+}
+
+func decodeFiniteSliderNumber(w *walkState, raw any, path string) Value {
+	v := expectNumber(w, raw, path)
+	f, _ := numericFloat(v)
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		failExpecting(
+			CodeWrongType,
+			path,
+			"expected a finite JSON number at "+path+" (NaN and Infinity are not valid slider bounds)",
+			"a finite JSON number",
+		)
+	}
+	return v
+}
+
+func decodePositiveSliderNumber(w *walkState, raw any, path string) Value {
+	v := decodeFiniteSliderNumber(w, raw, path)
+	if f, _ := numericFloat(v); f <= 0 {
+		failExpecting(
+			CodeWrongType,
+			path,
+			"slider step must be strictly positive at "+path,
+			"a finite strictly-positive step (> 0)",
+		)
+	}
+	return v
 }
 
 // isHexColour reports whether a decoded Static value is a `#rrggbb` literal.
@@ -4549,11 +4594,113 @@ func (handArms) armMedia(w *walkState, obj map[string]any, path string) Obj {
 // rule, so the wire-cheapest document is also the most locked-down one.
 // `aspectRatio` REUSES `ImageAspect` (the cases are pure layout ratios
 // with nothing image-specific in them) and omits at `Natural`.
+func decodeSrcDoc(w *walkState, raw any, path string) Value {
+	s, ok := raw.(string)
+	if !ok {
+		fail(CodeWrongType, path, "expected a string at "+path)
+	}
+	if utf8.RuneCountInString(s) > MaxStringLength {
+		failExpecting(
+			CodeLimitExceeded,
+			path,
+			"Embed.srcDoc exceeds the wire limit MaxStringLength = "+itoa(MaxStringLength),
+			"strings of no more than "+itoa(MaxStringLength)+" code points",
+		)
+	}
+	return Str(s)
+}
+
+func decodeThemeScopeMap(w *walkState, raw any, path string) Value {
+	obj := expectObject(raw, path)
+	fields := make(map[string]Value, len(obj))
+	for _, key := range ordinalKeys(obj) {
+		entryPath := path + "." + key
+		if !IsFuaranCustomPropertyName(key) {
+			failExpecting(
+				CodeWrongType,
+				entryPath,
+				"themeScope property name '"+key+"' must match '^--fuaran-[a-z0-9-]+$'",
+				"CSS custom property name matching '^--fuaran-[a-z0-9-]+$'",
+			)
+		}
+		val, ok := obj[key].(string)
+		if !ok {
+			fail(CodeWrongType, entryPath, "expected a string at "+entryPath)
+		}
+		if utf8.RuneCountInString(val) > MaxStringLength {
+			failExpecting(
+				CodeLimitExceeded,
+				entryPath,
+				"themeScope value for '"+key+"' exceeds MaxStringLength = "+itoa(MaxStringLength),
+				"strings of no more than "+itoa(MaxStringLength)+" code points",
+			)
+		}
+		if !IsSafeThemeScopeValue(val) {
+			failExpecting(
+				CodeWrongType,
+				entryPath,
+				"themeScope value for '"+key+"' is empty or contains unsafe CSS syntax",
+				"non-empty safe CSS custom property value",
+			)
+		}
+		fields[key] = Str(val)
+	}
+	return Obj{Fields: fields}
+}
+
+var boxKeyCases = newCaseSet(idl.EnumBoxKey.Cases...)
+
+func decodeBoxKey(w *walkState, raw any, path string) Value {
+	return Str(enumStr(raw, path, boxKeyCases, "BoxKey", noAliases))
+}
+
+func decodeBoxKeyBinding(w *walkState, raw any, path string) Value {
+	s := newRecordSpec(w, expectObject(raw, path), path, &idl.RecordKeyBinding)
+	s.field("key", decodeBoxKey)
+	s.field("action", decodeAction)
+	return s.build("")
+}
+
+func decodeBoxKeyBindings(w *walkState, raw any, path string) Value {
+	arr := expectArray(raw, path)
+	out := make(Arr, len(arr))
+	seen := make(map[string]int, len(arr))
+	for i, item := range arr {
+		elemPath := path + "[" + strconv.Itoa(i) + "]"
+		kb := decodeBoxKeyBinding(w, item, elemPath)
+		if o, ok := kb.(Obj); ok {
+			if keyVal, ok := o.Fields["key"].(Str); ok {
+				k := string(keyVal)
+				if first, dup := seen[k]; dup {
+					failExpecting(
+						CodeWrongType,
+						elemPath+".key",
+						fmt.Sprintf("duplicate Box.keyBindings key '%s' at %s.key (already bound at keyBindings[%d])", k, elemPath, first),
+						"unique BoxKey entries across Box.keyBindings",
+					)
+				}
+				seen[k] = i
+			}
+		}
+		out[i] = kb
+	}
+	return out
+}
+
 func (handArms) armEmbed(w *walkState, obj map[string]any, path string) Obj {
 	s := newKindSpec(w, obj, path, &idl.KindEmbed)
 	s.field("aspectRatio", enumDecoder(imageAspectCases, "aspectRatio", noAliases))
 	s.field("permissions", decodeEmbedPermissions)
 	s.field("src", decodeBindingString)
+	s.field("srcDoc", decodeSrcDoc)
+	_, hasSrc := s.fields["src"]
+	_, hasDoc := s.fields["srcDoc"]
+	if hasSrc && hasDoc {
+		fail(CodeWrongType, path+".srcDoc", "Embed cannot carry both src and srcDoc; specify one or the other")
+	}
+	if !hasSrc && !hasDoc {
+		fail(CodeMissingField, path+".src", "missing required field 'src' (Embed requires one of src or srcDoc)")
+	}
 	s.field("title", decodeTextSource)
 	return s.build("Embed")
 }
@@ -4764,6 +4911,7 @@ func (handArms) armScrollArea(w *walkState, obj map[string]any, path string) Obj
 	s.field("orientation", enumDecoder(scrollOrientationCases, "orientation", noAliases))
 	s.field("maxHeight", decodeInt)
 	s.field("maxWidth", decodeInt)
+	s.field("followEnd", decodeBool)
 	return s.build("ScrollArea")
 }
 
@@ -5154,6 +5302,8 @@ func decodeBoxWithRole(w *walkState, obj map[string]any, path string, roleDec fi
 	// truthiness read would honour `"no"`.
 	s.field("breakBefore", decodeBool)
 	s.field("keepTogether", decodeBool)
+	s.field("themeScope", decodeThemeScopeMap)
+	s.field("keyBindings", decodeBoxKeyBindings)
 	return s.build("Box")
 }
 

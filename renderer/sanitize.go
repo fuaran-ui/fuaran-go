@@ -3,6 +3,9 @@ package renderer
 import (
 	"regexp"
 	"strings"
+
+	"github.com/fuaran-ui/fuaran-go/canonical"
+	"github.com/fuaran-ui/fuaran-go/wire"
 )
 
 // Render-time injection-safety floor — the Go port of the sibling hosts'
@@ -180,9 +183,9 @@ func asciiLower(s string) string {
 var dangerousElements = []string{"script", "iframe", "object", "embed", "form", "link", "meta"}
 
 var (
-	eventHandlerRe      = regexp.MustCompile(`(?i)\son[a-zA-Z]+(\s*=\s*("[^"]*"|'[^']*'|[^\s>]*))?`)
+	eventHandlerRe      = regexp.MustCompile(`(?i)(?:\son[a-zA-Z]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?|/on[a-zA-Z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))`)
 	tagSpanRe           = regexp.MustCompile(`<[^>]*>`)
-	dangerousProtocolRe = regexp.MustCompile(`(?i)(javascript|vbscript):`)
+	dangerousProtocolRe = regexp.MustCompile(`(?i)(javascript|vbscript)\s*:`)
 )
 
 // stripEventHandlers removes on*= handlers, but only inside tag interiors.
@@ -203,10 +206,7 @@ func stripEventHandlers(html string) string {
 // constrains the input to the deterministic markdown emitter's output, so a
 // substring/regex sweep is sufficient defence in depth — the floor, not the
 // ceiling.
-func sanitizeMarkdownHTML(html string) string {
-	if html == "" {
-		return ""
-	}
+func sanitizeMarkdownHTMLOnce(html string) string {
 	result := html
 	for _, tag := range dangerousElements {
 		openTag := "<" + tag
@@ -231,6 +231,60 @@ func sanitizeMarkdownHTML(html string) string {
 	result = stripEventHandlers(result)
 	result = stripDangerousProtocols(result)
 	return result
+}
+
+func sanitizeMarkdownHTML(html string) string {
+	if html == "" {
+		return ""
+	}
+	result := html
+	for pass := 0; pass < 64; pass++ {
+		next := sanitizeMarkdownHTMLOnce(result)
+		if next == result {
+			break
+		}
+		result = next
+	}
+	return result
+}
+
+// sanitizeEmbedSrcDoc applies the fixed-point HTML scrub before emitting an
+// inline Embed's srcdoc attribute (Phase 3179 / D80).
+func sanitizeEmbedSrcDoc(html string) string {
+	return sanitizeMarkdownHTML(html)
+}
+
+// sanitizeThemeScope filters Box.themeScope entries through the custom-property
+// name and safe CSS value grammar in deterministic sorted key order (D80).
+func sanitizeThemeScope(raw wire.Value) (string, []attr) {
+	scope, ok := raw.(wire.Obj)
+	if !ok || len(scope.Fields) == 0 {
+		return "", nil
+	}
+	keys := make([]string, 0, len(scope.Fields))
+	for k := range scope.Fields {
+		keys = append(keys, k)
+	}
+	canonical.SortKeys(keys)
+	var decls []string
+	refused := false
+	for _, k := range keys {
+		if !wire.IsFuaranCustomPropertyName(k) {
+			refused = true
+			continue
+		}
+		s, ok := scope.Fields[k].(wire.Str)
+		if !ok || !wire.IsSafeThemeScopeValue(string(s)) {
+			refused = true
+			continue
+		}
+		decls = append(decls, k+":"+string(s))
+	}
+	var refusalAttrs []attr
+	if refused {
+		refusalAttrs = []attr{{wire.CSSRefusalAttribute, "themeScope"}}
+	}
+	return strings.Join(decls, ";"), refusalAttrs
 }
 
 // stripDangerousProtocols rewrites javascript: / vbscript: URLs to about:blank,

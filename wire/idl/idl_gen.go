@@ -3,7 +3,7 @@
 package idl
 
 // SourceSHA256 is the SHA-256 of the idl.json bytes this file was generated from.
-const SourceSHA256 = "16288ea403574787bcd005a35aa0072b3f7a18424b31cb27f95111d483a54199"
+const SourceSHA256 = "1b7b15be5e13c2b421ef05730d90ba8b3fbbb3f0347fe479cf74ca057917f23b"
 
 // SourceVersion is the idl.json format version.
 const SourceVersion = 1
@@ -20,6 +20,8 @@ var (
 		{Name: "role", Optionality: OmitDefault, Default: "\"Group\"", Type: Type{Kind: TEnum, Name: "BoxRole"}},
 		{Name: "keepTogether", Optionality: OmitDefault, Default: "false", Type: Type{Kind: TBool}},
 		{Name: "breakBefore", Optionality: OmitDefault, Default: "false", Type: Type{Kind: TBool}},
+		{Name: "themeScope", Optionality: Optional, Type: Type{Kind: TMap, Elem: &Type{Kind: TStr}}},
+		{Name: "keyBindings", Optionality: OmitDefault, Default: "[]", Type: Type{Kind: TList, Elem: &Type{Kind: TRecord, Name: "KeyBinding"}}},
 	}}
 	KindButton = Kind{Tag: "Button", Category: "Input", Fields: []Field{
 		{Name: "label", Optionality: Required, Type: Type{Kind: TUnion, Name: "TextSource"}},
@@ -118,7 +120,8 @@ var (
 	KindEmbed = Kind{Tag: "Embed", Category: "Display", Fields: []Field{
 		{Name: "aspectRatio", Optionality: OmitDefault, Default: "\"Natural\"", Type: Type{Kind: TEnum, Name: "ImageAspect"}},
 		{Name: "permissions", Optionality: OmitDefault, Default: "[]", Type: Type{Kind: TList, Elem: &Type{Kind: TEnum, Name: "EmbedPermission"}}},
-		{Name: "src", Optionality: Required, Type: Type{Kind: TUnion, Name: "Binding", Args: []Type{{Kind: TStr}}}},
+		{Name: "src", Optionality: Optional, Type: Type{Kind: TUnion, Name: "Binding", Args: []Type{{Kind: TStr}}}},
+		{Name: "srcDoc", Optionality: Optional, Type: Type{Kind: TStr}},
 		{Name: "title", Optionality: Required, Type: Type{Kind: TUnion, Name: "TextSource"}},
 	}}
 	KindErrorBoundary = Kind{Tag: "ErrorBoundary", Category: "Meta", Fields: []Field{
@@ -264,6 +267,7 @@ var (
 		{Name: "orientation", Optionality: Required, Type: Type{Kind: TEnum, Name: "ScrollOrientation"}},
 		{Name: "maxHeight", Optionality: Optional, Type: Type{Kind: TInt}},
 		{Name: "maxWidth", Optionality: Optional, Type: Type{Kind: TInt}},
+		{Name: "followEnd", Optionality: OmitDefault, Default: "false", Type: Type{Kind: TBool}},
 	}}
 	KindSelect = Kind{Tag: "Select", Category: "Input", Fields: []Field{
 		{Name: "label", Optionality: Required, Type: Type{Kind: TUnion, Name: "TextSource"}},
@@ -333,6 +337,7 @@ var (
 // The enum rows.
 var (
 	EnumAppearance          = Enum{Name: "Appearance", Cases: []string{"Auto", "Plain", "Subtle", "Outline", "Solid"}}
+	EnumBoxKey              = Enum{Name: "BoxKey", Cases: []string{"ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", "Escape", "Home", "End"}}
 	EnumBoxRole             = Enum{Name: "BoxRole", Cases: []string{"Group", "Section", "Main", "Navigation", "Aside", "Header", "Footer"}}
 	EnumCaptureSource       = Enum{Name: "CaptureSource", Cases: []string{"Camera", "Microphone"}}
 	EnumChannelDirection    = Enum{Name: "ChannelDirection", Cases: []string{"OutOnly", "TwoWay"}}
@@ -373,7 +378,7 @@ var (
 	EnumSurfaceRole         = Enum{Name: "SurfaceRole", Cases: []string{"Auto", "Canvas", "Region", "Sunken", "Chrome", "Overlay"}}
 	EnumTextAnchor          = Enum{Name: "TextAnchor", Cases: []string{"Start", "Middle", "End"}}
 	EnumTextDirection       = Enum{Name: "TextDirection", Cases: []string{"auto", "ltr", "rtl"}, HostCases: []string{"Auto", "Ltr", "Rtl"}}
-	EnumTextFormat          = Enum{Name: "TextFormat", Cases: []string{"email", "url", "tel"}, HostCases: []string{"Email", "Url", "Tel"}}
+	EnumTextFormat          = Enum{Name: "TextFormat", Cases: []string{"email", "url", "tel", "password"}, HostCases: []string{"Email", "Url", "Tel", "Password"}}
 	EnumTimeGrain           = Enum{Name: "TimeGrain", Cases: []string{"Second", "Minute", "Hour", "Day"}}
 	EnumTimeStyle           = Enum{Name: "TimeStyle", Cases: []string{"Short", "Medium", "Long", "Full"}}
 	EnumToneVariant         = Enum{Name: "ToneVariant", Cases: []string{"Default", "Subdued", "Brand", "Success", "Warning", "Critical", "Info"}}
@@ -771,6 +776,14 @@ var (
 			{Name: "x", Optionality: Required, Type: Type{Kind: TRecord, Name: "RangePair"}},
 			{Name: "y", Optionality: Required, Type: Type{Kind: TRecord, Name: "RangePair"}},
 		}},
+		{Tag: "Slider", Fields: []Field{
+			{Name: "max", Optionality: Required, Type: Type{Kind: TFloat}},
+			{Name: "min", Optionality: Required, Type: Type{Kind: TFloat}},
+			{Name: "onChange", Optionality: Optional, Type: Type{Kind: TFn, Wire: "<closure>"}},
+			{Name: "step", Optionality: Optional, Type: Type{Kind: TFloat}},
+			{Name: "unit", Optionality: Optional, Type: Type{Kind: TStr}},
+			{Name: "value", Optionality: Optional, Type: Type{Kind: THosted, Elem: &Type{Kind: TUnion, Name: "Binding", Args: []Type{{Kind: TFloat}}}}},
+		}},
 	}}
 	UnionFormat = Union{Name: "Format", Cases: []Case{
 		{Tag: "Number", Fields: []Field{
@@ -1090,6 +1103,10 @@ var (
 		{Name: "addr", Optionality: Required, Type: Type{Kind: TStr}},
 		{Name: "value", Optionality: Required, Type: Type{Kind: TStr}},
 	}}
+	RecordKeyBinding = Record{Name: "KeyBinding", Fields: []Field{
+		{Name: "action", Optionality: Required, Type: Type{Kind: TUnion, Name: "Action"}},
+		{Name: "key", Optionality: Required, Type: Type{Kind: TEnum, Name: "BoxKey"}},
+	}}
 	RecordMapMarker = Record{Name: "MapMarker", Fields: []Field{
 		{Name: "label", Optionality: Required, Type: Type{Kind: TUnion, Name: "TextSource"}},
 		{Name: "latitude", Optionality: Required, Type: Type{Kind: TFloat}},
@@ -1271,13 +1288,13 @@ var NodeFields = []Field{
 var Kinds = []*Kind{&KindBadge, &KindBox, &KindButton, &KindCallout, &KindChart, &KindCodeBlock, &KindCustom, &KindDataGrid, &KindDisclosure, &KindDivider, &KindDrawing, &KindEmbed, &KindErrorBoundary, &KindFact, &KindFileUpload, &KindFilters, &KindForm, &KindFragmentDecl, &KindFragmentRef, &KindHeading, &KindIcon, &KindImage, &KindLabelValueRow, &KindLink, &KindList, &KindMap, &KindMarkdown, &KindMath, &KindMedia, &KindMetric, &KindModal, &KindMount, &KindProgress, &KindScrollArea, &KindSelect, &KindSkeleton, &KindSparkline, &KindSplitPanel, &KindStepper, &KindSummaryList, &KindSwitch, &KindTabs, &KindText, &KindToast, &KindTree}
 
 // Enums is every enum row, in idl.json order.
-var Enums = []*Enum{&EnumAppearance, &EnumBoxRole, &EnumCaptureSource, &EnumChannelDirection, &EnumChartDataLabels, &EnumChartKind, &EnumChartLegendPosition, &EnumChartXScale, &EnumCompareOp, &EnumCurveMethod, &EnumDateStyle, &EnumDateTimeVariant, &EnumDeterminismSource, &EnumDurationStyle, &EnumDurationUnit, &EnumEmbedPermission, &EnumEmphasis, &EnumFileReadEncoding, &EnumFontVoice, &EnumHashStrictness, &EnumHostEffect, &EnumIconSize, &EnumImageAspect, &EnumImageFit, &EnumImageLoading, &EnumImageVariant, &EnumLinkProtection, &EnumLiveRegionKind, &EnumMathDisplay, &EnumModalityKind, &EnumMotion, &EnumNavigateTarget, &EnumOrientation, &EnumRelativeTimeUnit, &EnumScrollOrientation, &EnumSortDirection, &EnumStyleRole, &EnumStyleWeight, &EnumSurfaceRole, &EnumTextAnchor, &EnumTextDirection, &EnumTextFormat, &EnumTimeGrain, &EnumTimeStyle, &EnumToneVariant, &EnumTrackKind, &EnumTrendPolarity}
+var Enums = []*Enum{&EnumAppearance, &EnumBoxKey, &EnumBoxRole, &EnumCaptureSource, &EnumChannelDirection, &EnumChartDataLabels, &EnumChartKind, &EnumChartLegendPosition, &EnumChartXScale, &EnumCompareOp, &EnumCurveMethod, &EnumDateStyle, &EnumDateTimeVariant, &EnumDeterminismSource, &EnumDurationStyle, &EnumDurationUnit, &EnumEmbedPermission, &EnumEmphasis, &EnumFileReadEncoding, &EnumFontVoice, &EnumHashStrictness, &EnumHostEffect, &EnumIconSize, &EnumImageAspect, &EnumImageFit, &EnumImageLoading, &EnumImageVariant, &EnumLinkProtection, &EnumLiveRegionKind, &EnumMathDisplay, &EnumModalityKind, &EnumMotion, &EnumNavigateTarget, &EnumOrientation, &EnumRelativeTimeUnit, &EnumScrollOrientation, &EnumSortDirection, &EnumStyleRole, &EnumStyleWeight, &EnumSurfaceRole, &EnumTextAnchor, &EnumTextDirection, &EnumTextFormat, &EnumTimeGrain, &EnumTimeStyle, &EnumToneVariant, &EnumTrackKind, &EnumTrendPolarity}
 
 // Unions is every union row, in idl.json order.
 var Unions = []*Union{&UnionAction, &UnionBinding, &UnionBoxLayout, &UnionCallResultTarget, &UnionCellFormat, &UnionCellKindErased, &UnionChartAnnotation, &UnionChartAnnotationRange, &UnionChartAnnotationX, &UnionChartScale, &UnionColumnWidth, &UnionCurveCommand, &UnionFormFieldKind, &UnionFormat, &UnionFragmentArg, &UnionHoleDecl, &UnionHoleValueSpace, &UnionLocalFlushTrigger, &UnionLocaleSource, &UnionMediaKind, &UnionScalar, &UnionShape, &UnionTextSource}
 
 // Records is every record row, in idl.json order.
-var Records = []*Record{&RecordAccessibility, &RecordAffordance, &RecordAffordanceAlias, &RecordButtonGroupItem, &RecordChartInterval, &RecordChartSort, &RecordColumnErased, &RecordCompareRule, &RecordContentHash, &RecordDateTimeRangePair, &RecordDefaultSort, &RecordDrawPoint, &RecordDrawStyle, &RecordDrawingAxisBinding, &RecordDrawingHandle, &RecordDrawingManipulation, &RecordEffectClass, &RecordFieldRule, &RecordFilterSpec, &RecordFormField, &RecordGuestChannel, &RecordInvokeArg, &RecordMapMarker, &RecordMarkdownCitation, &RecordMetricComparison, &RecordRangePair, &RecordSelectOption, &RecordSelectOptionGroup, &RecordSemanticStyle, &RecordSrcSetEntry, &RecordStateBehaviour, &RecordStaticRows, &RecordStyleDelta, &RecordSwitchCase, &RecordTabHeader, &RecordTableCitation, &RecordTrackEntry, &RecordTransformParam, &RecordTreeItem, &RecordViewBox}
+var Records = []*Record{&RecordAccessibility, &RecordAffordance, &RecordAffordanceAlias, &RecordButtonGroupItem, &RecordChartInterval, &RecordChartSort, &RecordColumnErased, &RecordCompareRule, &RecordContentHash, &RecordDateTimeRangePair, &RecordDefaultSort, &RecordDrawPoint, &RecordDrawStyle, &RecordDrawingAxisBinding, &RecordDrawingHandle, &RecordDrawingManipulation, &RecordEffectClass, &RecordFieldRule, &RecordFilterSpec, &RecordFormField, &RecordGuestChannel, &RecordInvokeArg, &RecordKeyBinding, &RecordMapMarker, &RecordMarkdownCitation, &RecordMetricComparison, &RecordRangePair, &RecordSelectOption, &RecordSelectOptionGroup, &RecordSemanticStyle, &RecordSrcSetEntry, &RecordStateBehaviour, &RecordStaticRows, &RecordStyleDelta, &RecordSwitchCase, &RecordTabHeader, &RecordTableCitation, &RecordTrackEntry, &RecordTransformParam, &RecordTreeItem, &RecordViewBox}
 
 // Ops is every TreeOp row, in idl.json order.
 var Ops = []*Op{&OpBatch, &OpEditNode, &OpInsertChild, &OpMoveNode, &OpPatchStyle, &OpRemoveNode, &OpReorderChildren, &OpReplaceBinding, &OpReplaceRoot, &OpUpdateAccessibility, &OpUpdateProp, &OpUpdateState, &OpUpdateStyle, &OpUpdateTooltip}

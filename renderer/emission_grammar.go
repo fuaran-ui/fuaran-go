@@ -27,89 +27,23 @@ package renderer
 // are genuinely closed — every member is named in a specification, and a member
 // nobody named is a member nobody vetted.
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/fuaran-ui/fuaran-go/wire"
+)
 
 // cssRefusalAttribute marks an element whose CSS value was refused, so the
 // refusal is visible in the DOCUMENT and not only in a log. It carries the SLOT
 // name and never the value, the same discipline the egress refusal marker keeps
 // and for the same reason: a refused value is the payload.
-const cssRefusalAttribute = "data-fuaran-css-refused"
-
-var cssForbiddenChars = ";{}" + string(rune(92))
-
-var cssForbiddenFunctions = []string{"url(", "expression(", "image-set(", "src(", "cross-fade("}
-
-func hasBalancedBrackets(value string) bool {
-	var stack []rune
-	for _, ch := range value {
-		switch ch {
-		case '(':
-			stack = append(stack, ')')
-		case '[':
-			stack = append(stack, ']')
-		case '{':
-			stack = append(stack, '}')
-		case ')', ']', '}':
-			if len(stack) == 0 || stack[len(stack)-1] != ch {
-				return false
-			}
-			stack = stack[:len(stack)-1]
-		}
-	}
-	return len(stack) == 0
-}
+const cssRefusalAttribute = wire.CSSRefusalAttribute
 
 // IsSafeCSSValue reports whether a string is safe to concatenate into a CSS
-// declaration.
-//
-// What each refused character buys an attacker inside style="<prop>:<value>":
-// `;` ends the declaration, so everything after it is a NEW property the author
-// never wrote; `{` and `}` end or open a RULE, reachable wherever the value
-// lands in a stylesheet; `\` is CSS's own escape introducer, so `\3b` is a
-// semicolon the character scan would otherwise never see — refusing the
-// introducer is what makes the rest of the list total; C0 controls and DEL are
-// parser-differential fodder and never meaningful in a value; `/*` opens a
-// comment; unbalanced `(`, `[`, `{` brackets let a value swallow subsequent
-// declarations in a stylesheet.
-//
-// url(, expression(, image-set(, src(, and cross-fade( are refused by NAME
-// rather than by character, because their harm is not in their punctuation.
-//
-// What this does NOT promise: it is not a CSS parser and says nothing about
-// whether the surviving string is a VALID value for the property it lands in.
-// An invalid value is dropped by the browser's own parser — a rendering defect,
-// not a security one. This bounds what a value can REACH.
-//
-// An empty value is SAFE: it contributes nothing to the declaration, and
-// refusing it would make an absent value indistinguishable from a hostile one.
+// declaration (delegated to wire.IsSafeCSSValue so decoder, validator, and
+// renderer share one grammar definition).
 func IsSafeCSSValue(value string) bool {
-	for _, ch := range value {
-		if ch < ' ' || ch == 0x7f || strings.ContainsRune(cssForbiddenChars, ch) {
-			return false
-		}
-	}
-	if strings.Contains(value, "/*") {
-		return false
-	}
-	if !hasBalancedBrackets(value) {
-		return false
-	}
-	// Case-insensitive and whitespace-tolerant on the CSS side: `URL (` and
-	// `url\n(` are one token to a CSS tokenizer, so a scan for the literal
-	// lowercase spelling alone is a scan a payload walks past.
-	var b strings.Builder
-	for _, ch := range value {
-		if ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r' && ch != '\f' && ch != '\v' {
-			b.WriteRune(ch)
-		}
-	}
-	squashed := asciiLower(b.String())
-	for _, fn := range cssForbiddenFunctions {
-		if strings.Contains(squashed, fn) {
-			return false
-		}
-	}
-	return true
+	return wire.IsSafeCSSValue(value)
 }
 
 // SanitizeCSSValue returns the value when it passes and the empty string when

@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/fuaran-ui/fuaran-go/canonical"
 	"github.com/fuaran-ui/fuaran-go/ops"
 	"github.com/fuaran-ui/fuaran-go/wire"
 )
@@ -146,6 +147,15 @@ func walk(node wire.Node, path string, findings *[]Finding, seen map[string]bool
 	case "Drawing":
 		checkDrawingManipulation(node.ID, node.Kind, kindPath, findings)
 		checkDrawingHandles(node.ID, node.Kind, kindPath, findings)
+	case "Embed":
+		checkEmbed(node.ID, node.Kind, kindPath, findings)
+	case "Box":
+		checkBoxThemeScope(node.ID, node.Kind, kindPath, findings)
+		checkBoxKeyBindings(node.ID, node.Kind, kindPath, findings)
+	case "Form":
+		checkSliderControls(node.ID, node.Kind, "fields", kindPath, findings)
+	case "Filters":
+		checkSliderControls(node.ID, node.Kind, "items", kindPath, findings)
 	}
 
 	checkInertControl(node, node.Kind, kindPath, findings)
@@ -357,6 +367,7 @@ var ruleSlotHonour = map[string]struct{ format, textBounds bool }{
 	"Choice":          {},
 	"RangedNumber":    {},
 	"Range":           {},
+	"Slider":          {},
 	"SegmentedChoice": {},
 	"DateTime":        {},
 	"DateTimeRange":   {},
@@ -1342,4 +1353,227 @@ func checkMainLandmarks(root wire.Node, path string, findings *[]Finding) {
 	}
 	firstMain := ""
 	walkScope(root, path, &firstMain, 0, "")
+}
+
+func isPresentNonNull(fields map[string]wire.Value, key string) bool {
+	v, ok := fields[key]
+	if !ok {
+		return false
+	}
+	_, isNull := v.(wire.Null)
+	return !isNull
+}
+
+// checkEmbed enforces FUARAN200 (src XOR srcDoc), FUARAN201 (no permissions on
+// inline srcDoc), and FUARAN202 (safe inline HTML) (Phase 3179 / D80).
+func checkEmbed(nodeID string, kind wire.Obj, kindPath string, findings *[]Finding) {
+	hasSrc := isPresentNonNull(kind.Fields, "src")
+	hasDoc := isPresentNonNull(kind.Fields, "srcDoc")
+	if hasSrc && hasDoc {
+		*findings = append(*findings, Finding{
+			Code: "FUARAN200",
+			Path: kindPath + ".srcDoc",
+			Message: fmt.Sprintf(
+				"embed '%s' sets both src and srcDoc — specify exactly one of src (external URL binding) or srcDoc (sandboxed inline HTML) (Phase 3179)",
+				nodeID),
+			Severity: SeverityError,
+		})
+	} else if !hasSrc && !hasDoc {
+		*findings = append(*findings, Finding{
+			Code: "FUARAN200",
+			Path: kindPath + ".src",
+			Message: fmt.Sprintf(
+				"embed '%s' omits both src and srcDoc — specify exactly one of src (external URL binding) or srcDoc (sandboxed inline HTML) (Phase 3179)",
+				nodeID),
+			Severity: SeverityError,
+		})
+	}
+
+	if hasDoc {
+		if perms, ok := kind.Fields["permissions"].(wire.Arr); ok && len(perms) > 0 {
+			*findings = append(*findings, Finding{
+				Code: "FUARAN201",
+				Path: kindPath + ".permissions",
+				Message: fmt.Sprintf(
+					"embed '%s' declares non-empty permissions alongside inline srcDoc — inline document embeds are unconditionally locked down to sandbox=\"\" with no allow grants (Phase 3179)",
+					nodeID),
+				Severity: SeverityError,
+			})
+		}
+		if docStr, ok := kind.Fields["srcDoc"].(wire.Str); ok {
+			if reason, unsafe := wire.FindSrcDocUnsafeReason(string(docStr)); unsafe {
+				*findings = append(*findings, Finding{
+					Code: "FUARAN202",
+					Path: kindPath + ".srcDoc",
+					Message: fmt.Sprintf(
+						"embed '%s' inline srcDoc contains unsafe active HTML (%s) (Phase 3179)",
+						nodeID, reason),
+					Severity: SeverityError,
+				})
+			}
+		}
+	}
+}
+
+// checkBoxThemeScope enforces FUARAN203: every Box.themeScope key must match
+// ^--fuaran-[a-z0-9-]+$ and carry a non-empty safe CSS custom property value (D80).
+func checkBoxThemeScope(nodeID string, kind wire.Obj, kindPath string, findings *[]Finding) {
+	scopeObj, ok := kind.Fields["themeScope"].(wire.Obj)
+	if !ok || len(scopeObj.Fields) == 0 {
+		return
+	}
+	keys := make([]string, 0, len(scopeObj.Fields))
+	for k := range scopeObj.Fields {
+		keys = append(keys, k)
+	}
+	canonical.SortKeys(keys)
+	for _, key := range keys {
+		entryPath := kindPath + ".themeScope." + key
+		if !wire.IsFuaranCustomPropertyName(key) {
+			*findings = append(*findings, Finding{
+				Code: "FUARAN203",
+				Path: entryPath,
+				Message: fmt.Sprintf(
+					"box '%s' themeScope token '%s' must match '^--fuaran-[a-z0-9-]+$' — container theme overrides are restricted to Fuaran custom properties (Phase 3179)",
+					nodeID, key),
+				Severity: SeverityError,
+			})
+			continue
+		}
+		val, ok := scopeObj.Fields[key].(wire.Str)
+		if !ok || !wire.IsSafeThemeScopeValue(string(val)) {
+			*findings = append(*findings, Finding{
+				Code: "FUARAN203",
+				Path: entryPath,
+				Message: fmt.Sprintf(
+					"box '%s' themeScope token '%s' has an empty or unsafe CSS value (Phase 3179)",
+					nodeID, key),
+				Severity: SeverityError,
+			})
+		}
+	}
+}
+
+// checkBoxKeyBindings enforces FUARAN204: duplicate Box.keyBindings entries on the same BoxKey (D81).
+func checkBoxKeyBindings(nodeID string, kind wire.Obj, kindPath string, findings *[]Finding) {
+	kbs, ok := kind.Fields["keyBindings"].(wire.Arr)
+	if !ok || len(kbs) == 0 {
+		return
+	}
+	seen := make(map[string]int, len(kbs))
+	for i, item := range kbs {
+		kb, ok := item.(wire.Obj)
+		if !ok {
+			continue
+		}
+		keyVal, ok := kb.Fields["key"].(wire.Str)
+		if !ok {
+			continue
+		}
+		k := string(keyVal)
+		if first, dup := seen[k]; dup {
+			*findings = append(*findings, Finding{
+				Code: "FUARAN204",
+				Path: fmt.Sprintf("%s.keyBindings[%d].key", kindPath, i),
+				Message: fmt.Sprintf(
+					"box '%s' binds key '%s' at keyBindings[%d] which duplicates keyBindings[%d] (Phase 3180)",
+					nodeID, k, i, first),
+				Severity: SeverityError,
+			})
+			continue
+		}
+		seen[k] = i
+	}
+}
+
+func finiteSliderNumber(v wire.Value) (float64, bool) {
+	switch t := v.(type) {
+	case wire.Int:
+		f := float64(t)
+		return f, !math.IsNaN(f) && !math.IsInf(f, 0)
+	case wire.Float:
+		f := float64(t)
+		return f, !math.IsNaN(f) && !math.IsInf(f, 0)
+	default:
+		return 0, false
+	}
+}
+
+// checkSliderControls enforces FUARAN205 (finite min < max and optional step > 0) and
+// FUARAN206 (Static slider value outside [min, max]) across Form.fields and Filters.items (D81).
+func checkSliderControls(nodeID string, kind wire.Obj, listKey, kindPath string, findings *[]Finding) {
+	entries, ok := kind.Fields[listKey].(wire.Arr)
+	if !ok {
+		return
+	}
+	for i, rawEntry := range entries {
+		entry, ok := rawEntry.(wire.Obj)
+		if !ok {
+			continue
+		}
+		controlKind, ok := entry.Fields["kind"].(wire.Obj)
+		if !ok || controlKind.Tag != "Slider" {
+			continue
+		}
+		cPath := fmt.Sprintf("%s.%s[%d].kind", kindPath, listKey, i)
+		entryID := "?"
+		if idKey := "id"; listKey == "items" {
+			idKey = "name"
+			if s, ok := entry.Fields[idKey].(wire.Str); ok {
+				entryID = string(s)
+			}
+		} else if s, ok := entry.Fields["id"].(wire.Str); ok {
+			entryID = string(s)
+		}
+
+		minF, minOK := finiteSliderNumber(controlKind.Fields["min"])
+		if !minOK {
+			*findings = append(*findings, Finding{
+				Code:     "FUARAN205",
+				Path:     cPath + ".min",
+				Message:  fmt.Sprintf("slider '%s' on '%s' declares non-finite min bound (Phase 3180)", entryID, nodeID),
+				Severity: SeverityError,
+			})
+		}
+		maxF, maxOK := finiteSliderNumber(controlKind.Fields["max"])
+		if !maxOK {
+			*findings = append(*findings, Finding{
+				Code:     "FUARAN205",
+				Path:     cPath + ".max",
+				Message:  fmt.Sprintf("slider '%s' on '%s' declares non-finite max bound (Phase 3180)", entryID, nodeID),
+				Severity: SeverityError,
+			})
+		}
+		if minOK && maxOK && !(minF < maxF) {
+			*findings = append(*findings, Finding{
+				Code:     "FUARAN205",
+				Path:     cPath,
+				Message:  fmt.Sprintf("slider '%s' on '%s' requires min (%g) < max (%g) (Phase 3180)", entryID, nodeID, minF, maxF),
+				Severity: SeverityError,
+			})
+		}
+		if stepRaw, hasStep := controlKind.Fields["step"]; hasStep {
+			stepF, stepOK := finiteSliderNumber(stepRaw)
+			if !stepOK || stepF <= 0 {
+				*findings = append(*findings, Finding{
+					Code:     "FUARAN205",
+					Path:     cPath + ".step",
+					Message:  fmt.Sprintf("slider '%s' on '%s' requires a finite positive step (> 0) (Phase 3180)", entryID, nodeID),
+					Severity: SeverityError,
+				})
+			}
+		}
+		if minOK && maxOK && minF < maxF {
+			if valObj, ok := controlKind.Fields["value"].(wire.Obj); ok && valObj.Tag == "Static" {
+				if valF, valOK := finiteSliderNumber(valObj.Fields["value"]); valOK && (valF < minF || valF > maxF) {
+					*findings = append(*findings, Finding{
+						Code:     "FUARAN206",
+						Path:     cPath + ".value",
+						Message:  fmt.Sprintf("slider '%s' on '%s' static value %g is outside [%g, %g] (Phase 3180)", entryID, nodeID, valF, minF, maxF),
+						Severity: SeverityWarning,
+					})
+				}
+			}
+		}
+	}
 }
