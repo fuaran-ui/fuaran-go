@@ -384,3 +384,103 @@ func (r *renderer) ratingField(field wire.Obj, fieldID string, kind wire.Obj) st
 		{"data-fuaran-rating-value", ratingValueText(max, shown)},
 	}, stars.String()+choices.String())
 }
+
+func boxKeyBindingAttrs(raw wire.Value) []attr {
+	kbs, ok := raw.(wire.Arr)
+	if !ok || len(kbs) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(kbs))
+	for _, item := range kbs {
+		kb, ok := item.(wire.Obj)
+		if !ok {
+			continue
+		}
+		if k, ok := kb.Fields["key"].(wire.Str); ok && string(k) != "" {
+			keys = append(keys, string(k))
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	return []attr{
+		{"tabindex", "0"},
+		{"data-fuaran-key-bindings", strings.Join(keys, ",")},
+	}
+}
+
+func sliderFloat(v wire.Value) (float64, bool) {
+	switch t := v.(type) {
+	case wire.Int:
+		f := float64(t)
+		return f, !math.IsNaN(f) && !math.IsInf(f, 0)
+	case wire.Float:
+		f := float64(t)
+		return f, !math.IsNaN(f) && !math.IsInf(f, 0)
+	default:
+		return 0, false
+	}
+}
+
+func formatSliderNumber(v float64) string {
+	if v == 0 {
+		return "0"
+	}
+	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+func (r *renderer) sliderField(_ wire.Obj, fieldID string, kind wire.Obj) string {
+	minVal := 0.0
+	if f, ok := sliderFloat(kind.Fields["min"]); ok {
+		minVal = f
+	}
+	maxVal := 100.0
+	if f, ok := sliderFloat(kind.Fields["max"]); ok {
+		maxVal = f
+	}
+	if minVal >= maxVal {
+		maxVal = minVal + 1.0
+	}
+
+	current := minVal
+	if f, ok := sliderFloat(r.resolve(fieldValueBinding(kind, fieldID))); ok {
+		switch {
+		case f < minVal:
+			current = minVal
+		case f > maxVal:
+			current = maxVal
+		default:
+			current = f
+		}
+	}
+
+	minStr := formatSliderNumber(minVal)
+	maxStr := formatSliderNumber(maxVal)
+	valStr := formatSliderNumber(current)
+
+	attrs := []attr{
+		{"class", "fuaran-field-slider"},
+		{"id", fieldID},
+		{"data-fuaran-field", fieldID},
+		{"type", "range"},
+		{"min", minStr},
+		{"max", maxStr},
+	}
+	if stepF, ok := sliderFloat(kind.Fields["step"]); ok && stepF > 0 {
+		attrs = append(attrs, attr{"step", formatSliderNumber(stepF)})
+	}
+	attrs = append(attrs,
+		attr{"value", valStr},
+		attr{"aria-valuemin", minStr},
+		attr{"aria-valuemax", maxStr},
+		attr{"aria-valuenow", valStr},
+	)
+	if unit, ok := kind.Fields["unit"].(wire.Str); ok && string(unit) != "" {
+		u := string(unit)
+		attrs = append(attrs,
+			attr{"aria-valuetext", valStr + " " + u},
+			attr{"data-fuaran-slider-unit", u},
+		)
+	}
+	return voidElement("input", attrs)
+}

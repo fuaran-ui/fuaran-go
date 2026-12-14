@@ -151,6 +151,11 @@ func walk(node wire.Node, path string, findings *[]Finding, seen map[string]bool
 		checkEmbed(node.ID, node.Kind, kindPath, findings)
 	case "Box":
 		checkBoxThemeScope(node.ID, node.Kind, kindPath, findings)
+		checkBoxKeyBindings(node.ID, node.Kind, kindPath, findings)
+	case "Form":
+		checkSliderControls(node.ID, node.Kind, "fields", kindPath, findings)
+	case "Filters":
+		checkSliderControls(node.ID, node.Kind, "items", kindPath, findings)
 	}
 
 	checkInertControl(node, node.Kind, kindPath, findings)
@@ -362,6 +367,7 @@ var ruleSlotHonour = map[string]struct{ format, textBounds bool }{
 	"Choice":          {},
 	"RangedNumber":    {},
 	"Range":           {},
+	"Slider":          {},
 	"SegmentedChoice": {},
 	"DateTime":        {},
 	"DateTimeRange":   {},
@@ -1444,6 +1450,130 @@ func checkBoxThemeScope(nodeID string, kind wire.Obj, kindPath string, findings 
 					nodeID, key),
 				Severity: SeverityError,
 			})
+		}
+	}
+}
+
+// checkBoxKeyBindings enforces FUARAN204: duplicate Box.keyBindings entries on the same BoxKey (D81).
+func checkBoxKeyBindings(nodeID string, kind wire.Obj, kindPath string, findings *[]Finding) {
+	kbs, ok := kind.Fields["keyBindings"].(wire.Arr)
+	if !ok || len(kbs) == 0 {
+		return
+	}
+	seen := make(map[string]int, len(kbs))
+	for i, item := range kbs {
+		kb, ok := item.(wire.Obj)
+		if !ok {
+			continue
+		}
+		keyVal, ok := kb.Fields["key"].(wire.Str)
+		if !ok {
+			continue
+		}
+		k := string(keyVal)
+		if first, dup := seen[k]; dup {
+			*findings = append(*findings, Finding{
+				Code: "FUARAN204",
+				Path: fmt.Sprintf("%s.keyBindings[%d].key", kindPath, i),
+				Message: fmt.Sprintf(
+					"box '%s' binds key '%s' at keyBindings[%d] which duplicates keyBindings[%d] (Phase 3180)",
+					nodeID, k, i, first),
+				Severity: SeverityError,
+			})
+			continue
+		}
+		seen[k] = i
+	}
+}
+
+func finiteSliderNumber(v wire.Value) (float64, bool) {
+	switch t := v.(type) {
+	case wire.Int:
+		f := float64(t)
+		return f, !math.IsNaN(f) && !math.IsInf(f, 0)
+	case wire.Float:
+		f := float64(t)
+		return f, !math.IsNaN(f) && !math.IsInf(f, 0)
+	default:
+		return 0, false
+	}
+}
+
+// checkSliderControls enforces FUARAN205 (finite min < max and optional step > 0) and
+// FUARAN206 (Static slider value outside [min, max]) across Form.fields and Filters.items (D81).
+func checkSliderControls(nodeID string, kind wire.Obj, listKey, kindPath string, findings *[]Finding) {
+	entries, ok := kind.Fields[listKey].(wire.Arr)
+	if !ok {
+		return
+	}
+	for i, rawEntry := range entries {
+		entry, ok := rawEntry.(wire.Obj)
+		if !ok {
+			continue
+		}
+		controlKind, ok := entry.Fields["kind"].(wire.Obj)
+		if !ok || controlKind.Tag != "Slider" {
+			continue
+		}
+		cPath := fmt.Sprintf("%s.%s[%d].kind", kindPath, listKey, i)
+		entryID := "?"
+		if idKey := "id"; listKey == "items" {
+			idKey = "name"
+			if s, ok := entry.Fields[idKey].(wire.Str); ok {
+				entryID = string(s)
+			}
+		} else if s, ok := entry.Fields["id"].(wire.Str); ok {
+			entryID = string(s)
+		}
+
+		minF, minOK := finiteSliderNumber(controlKind.Fields["min"])
+		if !minOK {
+			*findings = append(*findings, Finding{
+				Code:     "FUARAN205",
+				Path:     cPath + ".min",
+				Message:  fmt.Sprintf("slider '%s' on '%s' declares non-finite min bound (Phase 3180)", entryID, nodeID),
+				Severity: SeverityError,
+			})
+		}
+		maxF, maxOK := finiteSliderNumber(controlKind.Fields["max"])
+		if !maxOK {
+			*findings = append(*findings, Finding{
+				Code:     "FUARAN205",
+				Path:     cPath + ".max",
+				Message:  fmt.Sprintf("slider '%s' on '%s' declares non-finite max bound (Phase 3180)", entryID, nodeID),
+				Severity: SeverityError,
+			})
+		}
+		if minOK && maxOK && !(minF < maxF) {
+			*findings = append(*findings, Finding{
+				Code:     "FUARAN205",
+				Path:     cPath,
+				Message:  fmt.Sprintf("slider '%s' on '%s' requires min (%g) < max (%g) (Phase 3180)", entryID, nodeID, minF, maxF),
+				Severity: SeverityError,
+			})
+		}
+		if stepRaw, hasStep := controlKind.Fields["step"]; hasStep {
+			stepF, stepOK := finiteSliderNumber(stepRaw)
+			if !stepOK || stepF <= 0 {
+				*findings = append(*findings, Finding{
+					Code:     "FUARAN205",
+					Path:     cPath + ".step",
+					Message:  fmt.Sprintf("slider '%s' on '%s' requires a finite positive step (> 0) (Phase 3180)", entryID, nodeID),
+					Severity: SeverityError,
+				})
+			}
+		}
+		if minOK && maxOK && minF < maxF {
+			if valObj, ok := controlKind.Fields["value"].(wire.Obj); ok && valObj.Tag == "Static" {
+				if valF, valOK := finiteSliderNumber(valObj.Fields["value"]); valOK && (valF < minF || valF > maxF) {
+					*findings = append(*findings, Finding{
+						Code:     "FUARAN206",
+						Path:     cPath + ".value",
+						Message:  fmt.Sprintf("slider '%s' on '%s' static value %g is outside [%g, %g] (Phase 3180)", entryID, nodeID, valF, minF, maxF),
+						Severity: SeverityWarning,
+					})
+				}
+			}
 		}
 	}
 }

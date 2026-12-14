@@ -738,6 +738,7 @@ func (r *renderer) box(_ wire.Node, fields map[string]wire.Value) string {
 	}
 
 	themeStyle, themeAttrs := sanitizeThemeScope(fields["themeScope"])
+	keyAttrs := boxKeyBindingAttrs(fields["keyBindings"])
 
 	if heading, ok := fields["heading"]; ok {
 		header := textElement("header", []attr{{"class", "fuaran-card-heading"}}, r.text(heading))
@@ -752,6 +753,7 @@ func (r *renderer) box(_ wire.Node, fields map[string]wire.Value) string {
 			outerAttrs = append(outerAttrs, attr{"style", themeStyle})
 		}
 		outerAttrs = append(outerAttrs, themeAttrs...)
+		outerAttrs = append(outerAttrs, keyAttrs...)
 		return element(roleTag, outerAttrs, header+body)
 	}
 
@@ -769,6 +771,7 @@ func (r *renderer) box(_ wire.Node, fields map[string]wire.Value) string {
 	}
 	attrs = append(attrs, extraAttrs...)
 	attrs = append(attrs, themeAttrs...)
+	attrs = append(attrs, keyAttrs...)
 	return element(roleTag, attrs, r.childrenHTML(fields))
 }
 
@@ -991,6 +994,9 @@ func (r *renderer) scrollArea(fields map[string]wire.Value) string {
 	attrs := []attr{
 		{"class", "fuaran-scrollarea fuaran-scrollarea-" + axis},
 		{"tabindex", "0"},
+	}
+	if fe, ok := fields["followEnd"].(wire.Bool); ok && bool(fe) {
+		attrs = append(attrs, attr{"data-fuaran-follow-end", "true"})
 	}
 	var styleParts []string
 	if h, ok := fields["maxHeight"].(wire.Int); ok {
@@ -2270,10 +2276,24 @@ func (r *renderer) formField(field wire.Obj) string {
 	case "Curve":
 		control = r.curveField(fieldID, r.text(field.Fields["label"]),
 			[]attr{{"id", fieldID}, {"data-fuaran-field", fieldID}}, kind, fieldValueBinding(kind, fieldID))
+	case "Slider":
+		control = r.sliderField(field, fieldID, kind)
 	default:
-		control = voidElement("input", []attr{
+		inputAttrs := []attr{
 			{"class", "fuaran-form-field-control"}, {"id", fieldID}, {"data-fuaran-field", fieldID},
-		})
+		}
+		if kind.Tag == "Text" {
+			if ruleObj, ok := field.Fields["rule"].(wire.Obj); ok {
+				if fmtStr, ok := ruleObj.Fields["format"].(wire.Str); ok && string(fmtStr) == "password" {
+					inputAttrs = append(inputAttrs,
+						attr{"type", "password"},
+						attr{"autocomplete", "off"},
+						attr{"spellcheck", "false"},
+					)
+				}
+			}
+		}
+		control = voidElement("input", inputAttrs)
 	}
 	help := ""
 	if h, ok := field.Fields["help"]; ok && h != nil {
