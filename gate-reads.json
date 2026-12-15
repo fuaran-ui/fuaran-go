@@ -1,0 +1,18 @@
+{
+  "kind": "gateReads",
+  "landingAnnouncements": false,
+  "_": "Public Go host (fuaran-go). Landing announcements stay on the private workspace channel. run.ps1 checks gofmt, go vet, go build, and cmd/conformance-residue; decoderfuzz_test.go reads docs/decoder-robustness.json while markdown docs remain gate-inert.",
+  "reads": [
+    "go.mod",
+    "go.sum",
+    "*.go",
+    "**/*.go",
+    "conformance/**",
+    "docs/decoder-robustness.json",
+    "host-capability-manifest.json",
+    "run.tests.ps1",
+    "secrets.json",
+    "validator-coverage.json"
+  ],
+  "notRead": []
+}
