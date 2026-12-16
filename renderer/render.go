@@ -695,21 +695,28 @@ func (r *renderer) box(_ wire.Node, fields map[string]wire.Value) string {
 		layoutClass = "fuaran-layout-dashboard"
 	case "Grid":
 		template := ""
+		// Phase 3206 - the narrow-screen rules cannot read the template, so the
+		// grid states whether it was declared, or comes from a count of one.
+		fact := ""
 		if t, ok := layout.Fields["templateColumns"].(wire.Str); ok {
 			template = string(t)
+			fact = " fuaran-layout-grid-declared"
 		} else {
 			cols := int64(1)
 			if c, ok := layout.Fields["cols"].(wire.Int); ok {
 				cols = int64(c)
 			}
 			template = "repeat(" + strconv.FormatInt(cols, 10) + ", 1fr)"
+			if cols == 1 {
+				fact = " fuaran-layout-grid-single"
+			}
 		}
 		template, extraAttrs = sanitizeCSSValueForSlot("grid-template-columns", template)
 		style := "grid-template-columns:" + template
 		if gap, ok := layout.Fields["gap"].(wire.Int); ok {
 			style += ";gap:" + strconv.FormatInt(int64(gap), 10) + "px"
 		}
-		layoutClass = "fuaran-layout-grid"
+		layoutClass = "fuaran-layout-grid" + fact
 		inlineStyle = style
 	case "Masonry":
 		cols := int64(1)
@@ -721,6 +728,9 @@ func (r *renderer) box(_ wire.Node, fields map[string]wire.Value) string {
 			style += ";gap:" + strconv.FormatInt(int64(gap), 10) + "px"
 		}
 		layoutClass = "fuaran-layout-masonry"
+		if cols == 1 {
+			layoutClass += " fuaran-layout-masonry-single"
+		}
 		inlineStyle = style
 	default:
 		dirClass := "fuaran-stack-vertical"
