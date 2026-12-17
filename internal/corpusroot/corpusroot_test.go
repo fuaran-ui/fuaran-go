@@ -87,7 +87,15 @@ func moduleRoot(t *testing.T) string {
 func alteredCopy(t *testing.T, real string) (string, string) {
 	t.Helper()
 	dst := filepath.Join(t.TempDir(), DirName)
-	err := filepath.WalkDir(real, func(path string, d fs.DirEntry, err error) error {
+	// WalkDir does not follow a root that is itself a link, and in a worktree
+	// layout the corpus is reached through one (a symlink, or on Windows a
+	// junction). EvalSymlinks resolves a symlink; a trailing separator makes
+	// the walk open a junction as the directory it names.
+	real, err := filepath.EvalSymlinks(real)
+	if err != nil {
+		t.Fatalf("resolving the corpus root: %v", err)
+	}
+	err = filepath.WalkDir(real+string(filepath.Separator), func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
