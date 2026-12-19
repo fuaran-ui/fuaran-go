@@ -3,7 +3,7 @@
 package idl
 
 // SourceSHA256 is the SHA-256 of the idl.json bytes this file was generated from.
-const SourceSHA256 = "1b7b15be5e13c2b421ef05730d90ba8b3fbbb3f0347fe479cf74ca057917f23b"
+const SourceSHA256 = "7c4f93c600746b2f2ad9be3053d141d6fdf08f2b19d0cb49fe998cfe9a39ac0a"
 
 // SourceVersion is the idl.json format version.
 const SourceVersion = 1
@@ -58,6 +58,8 @@ var (
 		{Name: "sizeField", Optionality: Optional, Type: Type{Kind: TStr}},
 		{Name: "sortBy", Optionality: Optional, Type: Type{Kind: TRecord, Name: "ChartSort"}},
 		{Name: "pathField", Optionality: Optional, Type: Type{Kind: TStr}},
+		{Name: "orientation", Optionality: OmitDefault, Default: "\"Vertical\"", Type: Type{Kind: TEnum, Name: "Orientation"}},
+		{Name: "facetField", Optionality: Optional, Type: Type{Kind: TStr}},
 		{Name: "onPointClick", Optionality: Optional, Type: Type{Kind: TFn, Wire: "<closure>"}},
 	}}
 	KindCodeBlock = Kind{Tag: "CodeBlock", Category: "Display", Fields: []Field{
