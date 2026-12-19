@@ -1,6 +1,7 @@
 package dataframe
 
 import (
+	"math"
 	"sort"
 	"strings"
 )
@@ -499,10 +500,23 @@ func evalWindow(f Frame, spec WindowSpec) (Frame, *EvalError) {
 					outs[i] = Null
 				} else {
 					var s float64
+					finite := true
 					for _, x := range nums {
 						s += x
+						finite = finite && !math.IsInf(x, 0) && !math.IsNaN(x)
 					}
-					outs[i] = CellFloat(s / float64(len(nums)))
+					if math.IsInf(s, 0) && finite {
+						// fuaran-core#623: a window total that left the range while
+						// every value is finite is summed again at a quarter (exact
+						// for a normal value), divided, and scaled back by four.
+						var q float64
+						for _, x := range nums {
+							q += x * 0.25
+						}
+						outs[i] = CellFloat(q / float64(len(nums)) * 4)
+					} else {
+						outs[i] = CellFloat(s / float64(len(nums)))
+					}
 				}
 			}
 		}

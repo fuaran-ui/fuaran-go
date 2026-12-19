@@ -78,8 +78,39 @@ func loadDataframeParity(t *testing.T) []parityVector {
 	return doc.Vectors
 }
 
+const (
+	noKMeans = "this host's evaluator has no k-means step: its codec does not decode a kmeans pipeline"
+	noInt64  = "this host's table model holds no 64-bit integer column: its codec does not decode an int64 source"
+)
+
+// dataframeParityNotRun names each vector this host does not evaluate, and why
+// (Phase 356's rule: never a silent skip). The leg fails when a named id is not
+// in the family, so the list cannot outlive the vectors it excuses.
+var dataframeParityNotRun = map[string]string{
+	"kmeans-past-range":              noKMeans,
+	"kmeans-standardised-past-range": noKMeans,
+	"int64-filter-past-2-53":         noInt64,
+	"int64-groupby-sum-exact":        noInt64,
+	"int64-derive-int-exact":         noInt64,
+	"err-int64-beside-float":         noInt64,
+}
+
 func TestDataframeParity(t *testing.T) {
-	for _, v := range loadDataframeParity(t) {
+	vectors := loadDataframeParity(t)
+	present := map[string]bool{}
+	for _, v := range vectors {
+		present[v.ID] = true
+	}
+	for id := range dataframeParityNotRun {
+		if !present[id] {
+			t.Fatalf("dataframeParityNotRun names %q, which the family does not carry", id)
+		}
+	}
+	for _, v := range vectors {
+		if reason, notRun := dataframeParityNotRun[v.ID]; notRun {
+			t.Logf("dataframeParity: not run %s — %s", v.ID, reason)
+			continue
+		}
 		t.Run(v.ID, func(t *testing.T) {
 			// Leg 1 — source codec round-trips byte-exact.
 			src, cerr := dataframe.DecodeSource(v.Input.Source)

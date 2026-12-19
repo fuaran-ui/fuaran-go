@@ -658,11 +658,23 @@ func roundingScale(r Rounding) (int, *EvalError) {
 	return r.Scale, nil
 }
 
+// The fraction is read EXACTLY, x - floor x (or ceil x - x below zero), and
+// compared with one half, as the reference does (fuaran-core#623): floor (x +
+// 0.5) rounded the sum first, so 0.49999999999999994 answered 1 and an odd whole
+// float between 2^52 and 2^53 answered the next one up.
 func roundHalfAway(x float64) float64 {
 	if x >= 0 {
-		return math.Floor(x + 0.5)
+		f := math.Floor(x)
+		if x-f >= 0.5 {
+			return f + 1
+		}
+		return f + 0
 	}
-	return math.Ceil(x - 0.5)
+	c := math.Ceil(x)
+	if c-x >= 0.5 {
+		return c - 1
+	}
+	return c
 }
 
 // ── Phase 2400: the power functions (the reference's D43) ───────────────────
@@ -902,6 +914,11 @@ func applyScalar(fn string, args []Cell) (Cell, *EvalError) {
 				v := c.Value.(int64)
 				if v < 0 {
 					v = -v
+				}
+				// fuaran-core#623: the magnitude of the least int32 is past the
+				// band, refused by name.
+				if v > maxInt32 {
+					return Cell{}, evalErr(TypeError, "abs overflowed int32: "+strconv.FormatInt(v, 10))
 				}
 				return CellInt(v), nil
 			case TypeFloat:
