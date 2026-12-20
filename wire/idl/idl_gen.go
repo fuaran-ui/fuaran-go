@@ -3,7 +3,7 @@
 package idl
 
 // SourceSHA256 is the SHA-256 of the idl.json bytes this file was generated from.
-const SourceSHA256 = "7c4f93c600746b2f2ad9be3053d141d6fdf08f2b19d0cb49fe998cfe9a39ac0a"
+const SourceSHA256 = "0c215e544ca2db51bfcfaf9130105dcddc05121f27d8f033cf2c65d8191d8d58"
 
 // SourceVersion is the idl.json format version.
 const SourceVersion = 1
@@ -60,6 +60,7 @@ var (
 		{Name: "pathField", Optionality: Optional, Type: Type{Kind: TStr}},
 		{Name: "orientation", Optionality: OmitDefault, Default: "\"Vertical\"", Type: Type{Kind: TEnum, Name: "Orientation"}},
 		{Name: "facetField", Optionality: Optional, Type: Type{Kind: TStr}},
+		{Name: "exportable", Optionality: OmitDefault, Default: "false", Type: Type{Kind: TBool}},
 		{Name: "onPointClick", Optionality: Optional, Type: Type{Kind: TFn, Wire: "<closure>"}},
 	}}
 	KindCodeBlock = Kind{Tag: "CodeBlock", Category: "Display", Fields: []Field{
