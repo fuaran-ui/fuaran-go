@@ -149,6 +149,11 @@ func (r *renderer) drawStyleAttrs(style wire.Value, defaultFillNone bool) string
 			b.WriteString(` stroke-width="` + drawNum(resolved) + `"`)
 		}
 	}
+	if v, ok := f["strokeDash"]; ok {
+		if dash := drawDash(v); dash != "" {
+			b.WriteString(` stroke-dasharray="` + dash + `"`)
+		}
+	}
 	// Text-only attrs (Label, Phase 528.1): bare enum / string / number.
 	if v, ok := f["textAnchor"]; ok {
 		anchor := map[string]string{"Start": "start", "Middle": "middle", "End": "end"}[strValue(v)]
@@ -172,11 +177,33 @@ func (r *renderer) drawStyleAttrs(style wire.Value, defaultFillNone bool) string
 	}
 	// Phase 642 — keyed mark identity: a data-bearing shape's derivation-based
 	// id rides into the emitted SVG so marks are addressable (object
-	// constancy) — last in the fixed attribute order, matching every other host.
+	// constancy), with the fact the mark was drawn from (Phase 3126) after it: the
+	// last two of the fixed attribute order, matching every other host.
 	if v, ok := f["markId"]; ok {
 		b.WriteString(` data-fuaran-mark="` + drawEscape(strValue(v)) + `"`)
 	}
+	if v, ok := f["factId"]; ok {
+		b.WriteString(` data-fuaran-fact="` + drawEscape(strValue(v)) + `"`)
+	}
 	return b.String()
+}
+
+// drawDash writes DrawStyle.strokeDash (Phase 3126): one to eight finite lengths
+// above zero, ink and gap in turn. Any other list is no dash, and the stroke is solid.
+func drawDash(v wire.Value) string {
+	lengths, _ := v.(wire.Arr)
+	if len(lengths) < 1 || len(lengths) > 8 {
+		return ""
+	}
+	parts := make([]string, len(lengths))
+	for i, length := range lengths {
+		n, ok := numericValue(length)
+		if !ok || !(n > 0) || math.IsInf(n, 0) {
+			return ""
+		}
+		parts[i] = drawNum(length)
+	}
+	return strings.Join(parts, " ")
 }
 
 // drawTipChild renders DrawStyle.tip (Phase 883) as an SVG <title> CHILD of the

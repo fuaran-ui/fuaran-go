@@ -407,6 +407,27 @@ func TestDrawingMarkIdEmission(t *testing.T) {
 	}
 }
 
+// TestDrawingDashAndFactEmission pins the Phase 3126 pair: a dash after the stroke
+// width, the fact after the mark and escaped as the mark is, and a solid stroke for a
+// list that is no dash.
+func TestDrawingDashAndFactEmission(t *testing.T) {
+	line := func(style string) string {
+		node := mustDecode(t, `{"id":"d","kind":{"$type":"Drawing","shapes":[`+
+			`{"$type":"Line","style":{"stroke":"red","strokeWidth":2`+style+`},"x1":0,"x2":9,"y1":0,"y2":0}`+
+			`],"style":{},"viewBox":{"height":20,"minX":0,"minY":0,"width":20}}}`)
+		return renderHTML(t, node, BindingSources{})
+	}
+	want := `stroke-width="2" stroke-dasharray="6 2.5" data-fuaran-mark="m" data-fuaran-fact="f&quot;&lt;&amp;"`
+	if html := line(`,"factId":"f\"<&","markId":"m","strokeDash":[6,2.5]`); !strings.Contains(html, want) {
+		t.Errorf("want %q in:\n%s", want, html)
+	}
+	for _, dash := range []string{`[]`, `[0]`, `[4,-1]`, `[1,1,1,1,1,1,1,1,1]`} {
+		if html := line(`,"strokeDash":` + dash); strings.Contains(html, "dasharray") {
+			t.Errorf("%s is no dash, yet:\n%s", dash, html)
+		}
+	}
+}
+
 // TestDrawingRootAriaLabel pins the Phase 921 root wiring cross-host.
 //
 // role="img" (the drawing renderer's a11y posture) presents the drawing as ONE
