@@ -3,7 +3,7 @@
 package idl
 
 // SourceSHA256 is the SHA-256 of the idl.json bytes this file was generated from.
-const SourceSHA256 = "424aa540e41a41d6cd9cb5e3c0c7401d347fab1da1f91ed1b76110c7e38d8398"
+const SourceSHA256 = "af97b9d9519a07e9618694d2c6bc218008acef3662e645c2162751d9b7267248"
 
 // SourceVersion is the idl.json format version.
 const SourceVersion = 1
@@ -73,6 +73,9 @@ var (
 		{Name: "innerRadius", Optionality: Optional, Type: Type{Kind: TFloat}},
 		{Name: "centreLabel", Optionality: Optional, Type: Type{Kind: TUnion, Name: "TextSource"}},
 		{Name: "binEndField", Optionality: Optional, Type: Type{Kind: TStr}},
+		{Name: "viewportStateKey", Optionality: Optional, Type: Type{Kind: TStr}},
+		{Name: "brushStateKey", Optionality: Optional, Type: Type{Kind: TStr}},
+		{Name: "showNavigator", Optionality: OmitDefault, Default: "false", Type: Type{Kind: TBool}},
 		{Name: "onPointClick", Optionality: Optional, Type: Type{Kind: TFn, Wire: "<closure>"}},
 	}}
 	KindCodeBlock = Kind{Tag: "CodeBlock", Category: "Display", Fields: []Field{
