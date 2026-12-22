@@ -3,7 +3,7 @@
 package idl
 
 // SourceSHA256 is the SHA-256 of the idl.json bytes this file was generated from.
-const SourceSHA256 = "56dcdb804418572a8dcacb3369b4561baa877975d01f5cb008bd246c9adfc5b3"
+const SourceSHA256 = "424aa540e41a41d6cd9cb5e3c0c7401d347fab1da1f91ed1b76110c7e38d8398"
 
 // SourceVersion is the idl.json format version.
 const SourceVersion = 1
@@ -66,6 +66,13 @@ var (
 		{Name: "y2Title", Optionality: Optional, Type: Type{Kind: TUnion, Name: "TextSource"}},
 		{Name: "y2Format", Optionality: Optional, Type: Type{Kind: TUnion, Name: "Format"}},
 		{Name: "factField", Optionality: Optional, Type: Type{Kind: TStr}},
+		{Name: "yScale", Optionality: Optional, Type: Type{Kind: TUnion, Name: "ChartYScale"}},
+		{Name: "y2Scale", Optionality: Optional, Type: Type{Kind: TUnion, Name: "ChartYScale"}},
+		{Name: "curve", Optionality: Optional, Type: Type{Kind: TEnum, Name: "CurveMethod"}},
+		{Name: "markers", Optionality: OmitDefault, Default: "false", Type: Type{Kind: TBool}},
+		{Name: "innerRadius", Optionality: Optional, Type: Type{Kind: TFloat}},
+		{Name: "centreLabel", Optionality: Optional, Type: Type{Kind: TUnion, Name: "TextSource"}},
+		{Name: "binEndField", Optionality: Optional, Type: Type{Kind: TStr}},
 		{Name: "onPointClick", Optionality: Optional, Type: Type{Kind: TFn, Wire: "<closure>"}},
 	}}
 	KindCodeBlock = Kind{Tag: "CodeBlock", Category: "Display", Fields: []Field{
@@ -350,12 +357,12 @@ var (
 	EnumCaptureSource       = Enum{Name: "CaptureSource", Cases: []string{"Camera", "Microphone"}}
 	EnumChannelDirection    = Enum{Name: "ChannelDirection", Cases: []string{"OutOnly", "TwoWay"}}
 	EnumChartDataLabels     = Enum{Name: "ChartDataLabels", Cases: []string{"Off", "Ends"}}
-	EnumChartKind           = Enum{Name: "ChartKind", Cases: []string{"Line", "Bar", "Area", "Pie", "Scatter", "Heatmap"}}
-	EnumChartLegendPosition = Enum{Name: "ChartLegendPosition", Cases: []string{"Top", "Right", "Bottom", "None"}}
+	EnumChartKind           = Enum{Name: "ChartKind", Cases: []string{"Line", "Bar", "Area", "Pie", "Scatter", "Heatmap", "Donut", "Histogram"}}
+	EnumChartLegendPosition = Enum{Name: "ChartLegendPosition", Cases: []string{"Top", "Right", "Bottom", "None", "EndsWithSeries"}}
 	EnumChartSeriesAxis     = Enum{Name: "ChartSeriesAxis", Cases: []string{"Primary", "Secondary"}}
 	EnumChartSeriesKind     = Enum{Name: "ChartSeriesKind", Cases: []string{"Bar", "Line", "Area"}}
 	EnumChartSeriesRole     = Enum{Name: "ChartSeriesRole", Cases: []string{"Actual", "Forecast", "Comparison"}}
-	EnumChartXScale         = Enum{Name: "ChartXScale", Cases: []string{"Category", "Temporal"}}
+	EnumChartXScale         = Enum{Name: "ChartXScale", Cases: []string{"Category", "Temporal", "Instant"}}
 	EnumCompareOp           = Enum{Name: "CompareOp", Cases: []string{"eq", "neq", "lt", "lte", "gt", "gte"}, HostCases: []string{"Eq", "Neq", "Lt", "Lte", "Gt", "Gte"}}
 	EnumCurveMethod         = Enum{Name: "CurveMethod", Cases: []string{"linear", "step", "monotoneCubic"}, HostCases: []string{"Linear", "Step", "MonotoneCubic"}}
 	EnumDateStyle           = Enum{Name: "DateStyle", Cases: []string{"Short", "Medium", "Long", "Full"}}
@@ -666,6 +673,14 @@ var (
 			{Name: "midpoint", Optionality: Optional, Type: Type{Kind: TFloat}},
 			{Name: "min", Optionality: Optional, Type: Type{Kind: TFloat}},
 			{Name: "max", Optionality: Optional, Type: Type{Kind: TFloat}},
+		}},
+	}}
+	UnionChartYScale = Union{Name: "ChartYScale", Cases: []Case{
+		{Tag: "IncludeZero", Fields: []Field{}},
+		{Tag: "FitData", Fields: []Field{}},
+		{Tag: "Log10", Fields: []Field{}},
+		{Tag: "SymLog", Fields: []Field{
+			{Name: "linearThreshold", Optionality: Required, Type: Type{Kind: TFloat}},
 		}},
 	}}
 	UnionColumnWidth = Union{Name: "ColumnWidth", Cases: []Case{
@@ -1314,7 +1329,7 @@ var Kinds = []*Kind{&KindBadge, &KindBox, &KindButton, &KindCallout, &KindChart,
 var Enums = []*Enum{&EnumAppearance, &EnumBoxKey, &EnumBoxRole, &EnumCaptureSource, &EnumChannelDirection, &EnumChartDataLabels, &EnumChartKind, &EnumChartLegendPosition, &EnumChartSeriesAxis, &EnumChartSeriesKind, &EnumChartSeriesRole, &EnumChartXScale, &EnumCompareOp, &EnumCurveMethod, &EnumDateStyle, &EnumDateTimeVariant, &EnumDeterminismSource, &EnumDurationStyle, &EnumDurationUnit, &EnumEmbedPermission, &EnumEmphasis, &EnumFileReadEncoding, &EnumFontVoice, &EnumHashStrictness, &EnumHostEffect, &EnumIconSize, &EnumImageAspect, &EnumImageFit, &EnumImageLoading, &EnumImageVariant, &EnumLinkProtection, &EnumLiveRegionKind, &EnumMathDisplay, &EnumModalityKind, &EnumMotion, &EnumNavigateTarget, &EnumOrientation, &EnumRelativeTimeUnit, &EnumScrollOrientation, &EnumSortDirection, &EnumStyleRole, &EnumStyleWeight, &EnumSurfaceRole, &EnumTextAnchor, &EnumTextDirection, &EnumTextFormat, &EnumTimeGrain, &EnumTimeStyle, &EnumToneVariant, &EnumTrackKind, &EnumTrendPolarity}
 
 // Unions is every union row, in idl.json order.
-var Unions = []*Union{&UnionAction, &UnionBinding, &UnionBoxLayout, &UnionCallResultTarget, &UnionCellFormat, &UnionCellKindErased, &UnionChartAnnotation, &UnionChartAnnotationRange, &UnionChartAnnotationX, &UnionChartScale, &UnionColumnWidth, &UnionCurveCommand, &UnionFormFieldKind, &UnionFormat, &UnionFragmentArg, &UnionHoleDecl, &UnionHoleValueSpace, &UnionLocalFlushTrigger, &UnionLocaleSource, &UnionMediaKind, &UnionScalar, &UnionShape, &UnionTextSource}
+var Unions = []*Union{&UnionAction, &UnionBinding, &UnionBoxLayout, &UnionCallResultTarget, &UnionCellFormat, &UnionCellKindErased, &UnionChartAnnotation, &UnionChartAnnotationRange, &UnionChartAnnotationX, &UnionChartScale, &UnionChartYScale, &UnionColumnWidth, &UnionCurveCommand, &UnionFormFieldKind, &UnionFormat, &UnionFragmentArg, &UnionHoleDecl, &UnionHoleValueSpace, &UnionLocalFlushTrigger, &UnionLocaleSource, &UnionMediaKind, &UnionScalar, &UnionShape, &UnionTextSource}
 
 // Records is every record row, in idl.json order.
 var Records = []*Record{&RecordAccessibility, &RecordAffordance, &RecordAffordanceAlias, &RecordButtonGroupItem, &RecordChartInterval, &RecordChartSeriesSpec, &RecordChartSort, &RecordColumnErased, &RecordCompareRule, &RecordContentHash, &RecordDateTimeRangePair, &RecordDefaultSort, &RecordDrawPoint, &RecordDrawStyle, &RecordDrawingAxisBinding, &RecordDrawingHandle, &RecordDrawingManipulation, &RecordEffectClass, &RecordFieldRule, &RecordFilterSpec, &RecordFormField, &RecordGuestChannel, &RecordInvokeArg, &RecordKeyBinding, &RecordMapMarker, &RecordMarkdownCitation, &RecordMetricComparison, &RecordRangePair, &RecordSelectOption, &RecordSelectOptionGroup, &RecordSemanticStyle, &RecordSrcSetEntry, &RecordStateBehaviour, &RecordStaticRows, &RecordStyleDelta, &RecordSwitchCase, &RecordTabHeader, &RecordTableCitation, &RecordTrackEntry, &RecordTransformParam, &RecordTreeItem, &RecordViewBox}
