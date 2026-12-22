@@ -1510,9 +1510,20 @@ func decodeTransformParams(w *walkState, raw any, path string) Arr {
 			// inside the binding is at `params[i].from`.
 			s.set("from", decodeBinding(w, raw, p+".from"))
 		}
+		s.field("field", decodeMemberName)
 		out[i] = s.build("")
 	}
 	return out
+}
+
+// decodeMemberName reads a param's `field` (WIRE_FORMAT 3.3): the one member of
+// its source's value it takes, so never the empty name.
+func decodeMemberName(_ *walkState, raw any, path string) Value {
+	if name, ok := raw.(string); ok && name != "" {
+		return Str(name)
+	}
+	failExpecting(CodeWrongType, path, "expected a non-empty member name at "+path, "a non-empty member name")
+	return nil
 }
 
 func decodeBinding(w *walkState, raw any, path string) Value {

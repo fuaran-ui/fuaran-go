@@ -127,6 +127,7 @@
     "teleport-reject": {
       "pending": "the teleport package is unit-tested by hand; this suite does not yet run the corpus teleport/ fixtures"
     },
+    "transform-params": "covered",
     "validate": "covered"
   },
   "tokens": [
@@ -993,6 +994,7 @@
     "TrackEntry.label",
     "TrackEntry.src",
     "TrackEntry.srcLang",
+    "TransformParam.field",
     "TransformParam.from",
     "TransformParam.name",
     "TreeItem.children",

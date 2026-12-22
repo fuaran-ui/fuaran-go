@@ -292,6 +292,12 @@ three rules govern it. All three are the wire format's; none is a Go choice.
   substitutes nothing and refuses, rather than being coerced into a plausible
   and wrong scoping.
 
+A param that names a `field` takes that one member of its source's value, so two
+params read the two ends of one date range (`{"field":"from","from":…,"name":"since"}`).
+A member that is absent or null is unbound, and its filter step is pruned; a member
+that is a list is a list param. `renderer/transform_params_test.go` pins it over the
+shared corpus family.
+
 Reactivity is not part of this host's share of the rule, and the omission is the
 library-not-a-runtime line rather than a gap: the chip-to-grid edge is derived
 from the pipeline's params and lives wherever the selection is *held*, which is

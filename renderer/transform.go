@@ -287,6 +287,10 @@ func evalTransformFrameDepth(t wire.Obj, sources BindingSources, depth int) (dat
 //     static render shows the UNFILTERED table. The distinction is visible in the
 //     output — an empty membership set would render zero rows — which is why it
 //     is decided here rather than left to the substitution.
+//
+// A param with a `field` takes that one member of its source's value (Phase 3255):
+// a date range's `from`, say. No value, no such member, and a null in either place
+// are all unbound; a value that is no object is an error, as a member that is one is.
 func resolveTransformParams(
 	paramsVal wire.Value,
 	sources BindingSources,
@@ -327,13 +331,30 @@ func resolveTransformParamsDepth(
 			unbound[string(name)] = true
 			continue
 		}
+		whose := fmt.Sprintf("Transform param '%s'", string(name))
+		if field, ok := p.Fields["field"].(wire.Str); ok {
+			whose += fmt.Sprintf(" field '%s'", string(field))
+			if _, null := resolved.(wire.Null); null {
+				unbound[string(name)] = true
+				continue
+			}
+			held, ok := resolved.(wire.Obj)
+			if !ok {
+				return nil, nil, nil, fmt.Errorf("%s reads a value that is not an object", whose)
+			}
+			resolved = held.Fields[string(field)]
+			if _, null := resolved.(wire.Null); null || resolved == nil {
+				unbound[string(name)] = true
+				continue
+			}
+		}
 		if cell, ok := valueToCell(resolved); ok {
 			env[string(name)] = cell
 			continue
 		}
 		cells, ok := valueToCells(resolved)
 		if !ok {
-			return nil, nil, nil, fmt.Errorf("transform param %q resolved to a non-scalar value", string(name))
+			return nil, nil, nil, fmt.Errorf("%s resolved to a non-scalar value", whose)
 		}
 		if len(cells) == 0 {
 			unbound[string(name)] = true // deselected to empty ⇒ no constraint

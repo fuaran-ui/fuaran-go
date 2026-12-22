@@ -3,7 +3,7 @@
 package idl
 
 // SourceSHA256 is the SHA-256 of the idl.json bytes this file was generated from.
-const SourceSHA256 = "af97b9d9519a07e9618694d2c6bc218008acef3662e645c2162751d9b7267248"
+const SourceSHA256 = "99e29b66b8f7da273ae8a3f6c454b92116c3be706ebf106cc1608622d1814bb6"
 
 // SourceVersion is the idl.json format version.
 const SourceVersion = 1
@@ -1238,6 +1238,7 @@ var (
 	RecordTransformParam = Record{Name: "TransformParam", Fields: []Field{
 		{Name: "from", Optionality: Required, Type: Type{Kind: TUnion, Name: "Binding", Args: []Type{{Kind: TJSON}}}},
 		{Name: "name", Optionality: Required, Type: Type{Kind: TStr}},
+		{Name: "field", Optionality: Optional, Type: Type{Kind: TStr}},
 	}}
 	RecordTreeItem = Record{Name: "TreeItem", Fields: []Field{
 		{Name: "children", Optionality: OmitDefault, Default: "[]", Type: Type{Kind: TList, Elem: &Type{Kind: TRecord, Name: "TreeItem"}}},

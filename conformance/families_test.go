@@ -66,6 +66,7 @@ var hostCorpusFamilies = map[string]any{
 	"design-seam-reject":             familyPending(noDesignSeamCodec),
 	"kept-member":                    "covered",
 	"default-resolution":             "covered", // TestDefaultResolutionCorpus
+	"transform-params":               "covered", // TestTransformParamsCorpus
 	"operability":                    familyPending("the operability family (WIRE_FORMAT section 31: affordances, derivation, resolution) lands with fuaran#2517; this host decodes the affordance member leniently and does not yet run the family"),
 	"page-document":                  familyNotApplicable("this host renders no stored page"),
 	"page-layers":                    familyNotApplicable("this host renders no stored page, so it folds no page layers (WIRE_FORMAT section 36)"),
