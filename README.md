@@ -386,6 +386,14 @@ SVG. `TestChartAnnotationsDoNotMoveTheRequirePreLoweredPosture` pins both halves
 — the second is what makes the first mean something, since a host that simply
 *could not* draw annotations would pass the refusal on its own.
 
+**Nor do the values a reader may drag.** `ChartSpec.handles` round-trips, and a chart
+lowered elsewhere arrives as a `Drawing` whose own `handles` carry each value and the scale
+it stands on. The page this host serves draws that chart whole, with no control on it and no
+state key in it. The decoder refuses a number that is not finite and a date that names no
+day, and the validator names a handle that could not be dragged (`FUARAN217`) and a scale
+that could not be turned back into a value (`FUARAN216`), so an author is told here and not
+by the client that leaves the handle out.
+
 **The CODEC leg is adopted, and that is a separate obligation.** The decoder
 carries the slot structurally — so a conformant document round-trips
 byte-for-byte — and refuses three things at the wire boundary: a non-finite

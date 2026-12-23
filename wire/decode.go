@@ -2325,6 +2325,8 @@ var (
 	chartAnnotationCases      = newCaseSet(idl.UnionChartAnnotation.CaseTags()...)
 	chartAnnotationXCases     = newCaseSet(idl.UnionChartAnnotationX.CaseTags()...)
 	chartAnnotationRangeCases = newCaseSet(idl.UnionChartAnnotationRange.CaseTags()...)
+	chartHandleMoveCases      = newCaseSet(idl.UnionChartHandleMove.CaseTags()...)
+	drawingScaleKindCases     = newCaseSet(idl.UnionDrawingScaleKind.CaseTags()...)
 )
 
 // isCanonicalISODay reports whether text is a canonical ISO-8601 date the
@@ -3012,6 +3014,70 @@ func decodeFiniteHandleBounds(w *walkState, raw any, path string) Value {
 	return res
 }
 
+// decodeDrawingScale decodes the scale a drawing handle's place is turned back
+// into a value on (Phase 3129): its numbers are finite. Whether it can be turned
+// back at all is the validator's to say (FUARAN216).
+func decodeDrawingScale(w *walkState, raw any, path string) Value {
+	s := newRecordSpec(w, expectObject(raw, path), path, &idl.RecordDrawingScale)
+	s.field("kind", func(w *walkState, raw any, p string) Value {
+		obj := expectObject(raw, p)
+		tag := dispatch(obj, p, drawingScaleKindCases, CodeUnknownDUCase)
+		k := newCaseSpec(w, obj, p, &idl.UnionDrawingScaleKind, tag)
+		if tag == "SymLog" {
+			k.field("linearThreshold", decodeFiniteHandleNumber)
+		}
+		return k.build(tag)
+	})
+	for _, name := range [...]string{"placeFrom", "placeTo", "valueFrom", "valueTo"} {
+		s.field(name, decodeFiniteHandleNumber)
+	}
+	return s.build("")
+}
+
+// decodeChartHandle decodes one of a chart's handles (Phase 3129): its numbers
+// are finite and its dates name a day. What it needs beside it is the validator's
+// to say (FUARAN217).
+func decodeChartHandle(w *walkState, raw any, path string) Value {
+	s := newRecordSpec(w, expectObject(raw, path), path, &idl.RecordChartHandle)
+	s.field("label", decodeTextSource)
+	s.field("moves", func(w *walkState, raw any, p string) Value {
+		obj := expectObject(raw, p)
+		tag := dispatch(obj, p, chartHandleMoveCases, CodeUnknownDUCase)
+		m := newCaseSpec(w, obj, p, &idl.UnionChartHandleMove, tag)
+		for _, row := range m.rows {
+			switch {
+			case row.Type.Kind == idl.TFloat:
+				m.field(row.Name, decodeFiniteHandleNumber)
+			case tag == "EventMarker":
+				m.field(row.Name, decodeHandleDay)
+			}
+		}
+		return m.build(tag)
+	})
+	s.field("stateKey", decodeString)
+	s.field("step", decodeFiniteHandleNumber)
+	return s.build("")
+}
+
+func decodeHandleDay(_ *walkState, raw any, path string) Value {
+	iso := expectString(raw, path)
+	if !isCanonicalISODay(iso) {
+		failExpecting(CodeWrongType, path,
+			"expected a canonical ISO-8601 date (YYYY-MM-DD, optionally followed by a time) naming a real calendar day at "+path,
+			"a canonical ISO-8601 date")
+	}
+	return Str(iso)
+}
+
+func decodeChartHandles(w *walkState, raw any, path string) Value {
+	arr := expectArray(raw, path)
+	out := make(Arr, len(arr))
+	for i, item := range arr {
+		out[i] = decodeChartHandle(w, item, path+"["+strconv.Itoa(i)+"]")
+	}
+	return out
+}
+
 // decodeDrawingHandle decodes a DrawingHandle record (Phase 3077,
 // WIRE_FORMAT.md §3.6.41) and enforces R3 (finite parameters/bounds),
 // R4 (ordered bounds and explicit x/y inside declared xBounds/yBounds),
@@ -3039,6 +3105,8 @@ func decodeDrawingHandle(w *walkState, raw any, path string) Obj {
 	s.field("y", decodeFiniteHandleNumber)
 	s.field("xBounds", decodeFiniteHandleBounds)
 	s.field("yBounds", decodeFiniteHandleBounds)
+	s.field("xScale", decodeDrawingScale)
+	s.field("yScale", decodeDrawingScale)
 	s.field("step", decodePositiveHandleNumber("step"))
 	s.field("hitRadius", decodePositiveHandleNumber("hitRadius"))
 	res := s.build("")
@@ -5071,6 +5139,7 @@ func (handArms) armChart(w *walkState, obj map[string]any, path string) Obj {
 	// and re-encodes byte-for-byte as it did. An EMPTY list is a different
 	// document from an absent field and is carried as such.
 	s.field("annotations", decodeChartAnnotationArray)
+	s.field("handles", decodeChartHandles)
 	s.sentinel("onPointClick")
 	return s.build("Chart")
 }

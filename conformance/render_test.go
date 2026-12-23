@@ -752,6 +752,7 @@ func TestDrawingHandlesDegradesInertSSR(t *testing.T) {
 		"nodes/drawing-handles.json",
 		"nodes/drawing-handles-1d.json",
 		"nodes/drawing-manipulation-and-handles.json",
+		"nodes/drawing-handles-scaled.json",
 	} {
 		t.Run(rel, func(t *testing.T) {
 			node, err := wire.DecodeNode(readFixture(t, corpus, rel))

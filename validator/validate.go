@@ -147,6 +147,8 @@ func walk(node wire.Node, path string, findings *[]Finding, seen map[string]bool
 	case "Drawing":
 		checkDrawingManipulation(node.ID, node.Kind, kindPath, findings)
 		checkDrawingHandles(node.ID, node.Kind, kindPath, findings)
+	case "Chart":
+		checkChartHandles(node.ID, node.Kind, kindPath, findings)
 	case "Embed":
 		checkEmbed(node.ID, node.Kind, kindPath, findings)
 	case "Box":
@@ -1169,31 +1171,14 @@ func checkDrawingHandles(nodeID string, kind wire.Obj, path string, findings *[]
 					nodeID, idx, handleID),
 				Severity: SeverityError,
 			})
-		} else {
-			switch lv := rawLabel.(type) {
-			case wire.Str:
-				if strings.TrimSpace(string(lv)) == "" {
-					*findings = append(*findings, Finding{
-						Code: "FUARAN192", Path: hPath + ".label",
-						Message: fmt.Sprintf(
-							"drawing '%s' handle[%d] ('%s') literal label must be non-empty",
-							nodeID, idx, handleID),
-						Severity: SeverityError,
-					})
-				}
-			case wire.Obj:
-				if lv.Tag == "Literal" {
-					if tv, ok := lv.Fields["text"].(wire.Str); !ok || strings.TrimSpace(string(tv)) == "" {
-						*findings = append(*findings, Finding{
-							Code: "FUARAN192", Path: hPath + ".label",
-							Message: fmt.Sprintf(
-								"drawing '%s' handle[%d] ('%s') literal label must be non-empty",
-								nodeID, idx, handleID),
-							Severity: SeverityError,
-						})
-					}
-				}
-			}
+		} else if isBlankLabel(rawLabel) {
+			*findings = append(*findings, Finding{
+				Code: "FUARAN192", Path: hPath + ".label",
+				Message: fmt.Sprintf(
+					"drawing '%s' handle[%d] ('%s') literal label must be non-empty",
+					nodeID, idx, handleID),
+				Severity: SeverityError,
+			})
 		}
 
 		// FUARAN193 & FUARAN194: bound axes and stateKey validity.
@@ -1218,6 +1203,23 @@ func checkDrawingHandles(nodeID string, kind wire.Obj, path string, findings *[]
 		// FUARAN195: coordinates and bounds.
 		checkAxisBounds(idx, handleID, hPath, "x", "xBounds", fields)
 		checkAxisBounds(idx, handleID, hPath, "y", "yBounds", fields)
+
+		// FUARAN216: a scale is one a place can be turned back into a value on.
+		for _, axis := range [...]string{"x", "y"} {
+			scale, ok := fields[axis+"Scale"].(wire.Obj)
+			if !ok {
+				continue
+			}
+			if problem := drawingScaleProblem(scale, fields[axis+"Bounds"], axis); problem != "" {
+				*findings = append(*findings, Finding{
+					Code: "FUARAN216", Path: hPath + "." + axis + "Scale",
+					Message: fmt.Sprintf(
+						"drawing '%s' handles[%d] ('%s') %sScale cannot be turned back into a value: %s (Phase 3129)",
+						nodeID, idx, handleID, axis, problem),
+					Severity: SeverityError,
+				})
+			}
+		}
 
 		// FUARAN196: step and hitRadius must be finite and strictly positive.
 		for _, param := range [...]string{"step", "hitRadius"} {
@@ -1294,6 +1296,21 @@ func isNodeStaticallyHidden(node wire.Node) bool {
 		}
 	}
 	return false
+}
+
+// checkChartHandles enforces FUARAN217 (Phase 3129): a chart's handle can be
+// dragged, and its value can be held. Each is told the first thing wrong with it.
+func checkChartHandles(nodeID string, kind wire.Obj, path string, findings *[]Finding) {
+	handles, _ := kind.Fields["handles"].(wire.Arr)
+	for i := range handles {
+		if problem := chartHandleProblem(kind.Fields, handles, i); problem != "" {
+			*findings = append(*findings, Finding{
+				Code: "FUARAN217", Path: fmt.Sprintf("%s.handles[%d]", path, i),
+				Message:  fmt.Sprintf("chart '%s' handles[%d] %s (Phase 3129)", nodeID, i, problem),
+				Severity: SeverityError,
+			})
+		}
+	}
 }
 
 // checkMainLandmarks enforces FUARAN199 (Error, Phase 3159 / D78): at most one

@@ -3,7 +3,7 @@
 package idl
 
 // SourceSHA256 is the SHA-256 of the idl.json bytes this file was generated from.
-const SourceSHA256 = "99e29b66b8f7da273ae8a3f6c454b92116c3be706ebf106cc1608622d1814bb6"
+const SourceSHA256 = "3dc5833179bc675b993aa1b6aaa3a40ed0963fb5a5548f40f4156be90aa5b53b"
 
 // SourceVersion is the idl.json format version.
 const SourceVersion = 1
@@ -76,6 +76,7 @@ var (
 		{Name: "viewportStateKey", Optionality: Optional, Type: Type{Kind: TStr}},
 		{Name: "brushStateKey", Optionality: Optional, Type: Type{Kind: TStr}},
 		{Name: "showNavigator", Optionality: OmitDefault, Default: "false", Type: Type{Kind: TBool}},
+		{Name: "handles", Optionality: OmitDefault, Default: "[]", Type: Type{Kind: TList, Elem: &Type{Kind: TRecord, Name: "ChartHandle"}}},
 		{Name: "onPointClick", Optionality: Optional, Type: Type{Kind: TFn, Wire: "<closure>"}},
 	}}
 	KindCodeBlock = Kind{Tag: "CodeBlock", Category: "Display", Fields: []Field{
@@ -667,6 +668,29 @@ var (
 			{Name: "iso", Optionality: Required, Type: Type{Kind: TStr}},
 		}},
 	}}
+	UnionChartHandleMove = Union{Name: "ChartHandleMove", Cases: []Case{
+		{Tag: "ReferenceLine", Fields: []Field{
+			{Name: "max", Optionality: Required, Type: Type{Kind: TFloat}},
+			{Name: "min", Optionality: Required, Type: Type{Kind: TFloat}},
+			{Name: "value", Optionality: Required, Type: Type{Kind: TFloat}},
+		}},
+		{Tag: "ReferenceLineX", Fields: []Field{
+			{Name: "max", Optionality: Required, Type: Type{Kind: TFloat}},
+			{Name: "min", Optionality: Required, Type: Type{Kind: TFloat}},
+			{Name: "value", Optionality: Required, Type: Type{Kind: TFloat}},
+		}},
+		{Tag: "EventMarker", Fields: []Field{
+			{Name: "at", Optionality: Required, Type: Type{Kind: TStr}},
+			{Name: "max", Optionality: Required, Type: Type{Kind: TStr}},
+			{Name: "min", Optionality: Required, Type: Type{Kind: TStr}},
+		}},
+		{Tag: "Point", Fields: []Field{
+			{Name: "max", Optionality: Required, Type: Type{Kind: TFloat}},
+			{Name: "min", Optionality: Required, Type: Type{Kind: TFloat}},
+			{Name: "series", Optionality: Required, Type: Type{Kind: TStr}},
+			{Name: "x", Optionality: Required, Type: Type{Kind: TStr}},
+		}},
+	}}
 	UnionChartScale = Union{Name: "ChartScale", Cases: []Case{
 		{Tag: "Sequential", Fields: []Field{
 			{Name: "min", Optionality: Optional, Type: Type{Kind: TFloat}},
@@ -712,6 +736,17 @@ var (
 			{Name: "to", Optionality: Required, Type: Type{Kind: TRecord, Name: "DrawPoint"}},
 		}},
 		{Tag: "Close", Fields: []Field{}},
+	}}
+	UnionDrawingScaleKind = Union{Name: "DrawingScaleKind", Cases: []Case{
+		{Tag: "Linear", Fields: []Field{}},
+		{Tag: "Log10", Fields: []Field{}},
+		{Tag: "SymLog", Fields: []Field{
+			{Name: "linearThreshold", Optionality: Required, Type: Type{Kind: TFloat}},
+		}},
+		{Tag: "Day", Fields: []Field{}},
+		{Tag: "Instant", Fields: []Field{
+			{Name: "zoned", Optionality: OmitDefault, Default: "false", Type: Type{Kind: TBool}},
+		}},
 	}}
 	UnionFormFieldKind = Union{Name: "FormFieldKind", Cases: []Case{
 		{Tag: "Text", Fields: []Field{
@@ -1018,6 +1053,12 @@ var (
 		{Name: "label", Optionality: Required, Type: Type{Kind: TUnion, Name: "TextSource"}},
 		{Name: "onClick", Optionality: Optional, Type: Type{Kind: TFn, Wire: "<closure>"}},
 	}}
+	RecordChartHandle = Record{Name: "ChartHandle", Fields: []Field{
+		{Name: "label", Optionality: Required, Type: Type{Kind: TUnion, Name: "TextSource"}},
+		{Name: "moves", Optionality: Required, Type: Type{Kind: TUnion, Name: "ChartHandleMove"}},
+		{Name: "stateKey", Optionality: Required, Type: Type{Kind: TStr}},
+		{Name: "step", Optionality: Optional, Type: Type{Kind: TFloat}},
+	}}
 	RecordChartInterval = Record{Name: "ChartInterval", Fields: []Field{
 		{Name: "low", Optionality: Required, Type: Type{Kind: TStr}},
 		{Name: "high", Optionality: Required, Type: Type{Kind: TStr}},
@@ -1097,9 +1138,11 @@ var (
 		{Name: "step", Optionality: Optional, Type: Type{Kind: TFloat}},
 		{Name: "x", Optionality: Optional, Type: Type{Kind: TFloat}},
 		{Name: "xBounds", Optionality: Optional, Type: Type{Kind: TRecord, Name: "RangePair"}},
+		{Name: "xScale", Optionality: Optional, Type: Type{Kind: TRecord, Name: "DrawingScale"}},
 		{Name: "xStateKey", Optionality: Optional, Type: Type{Kind: TStr}},
 		{Name: "y", Optionality: Optional, Type: Type{Kind: TFloat}},
 		{Name: "yBounds", Optionality: Optional, Type: Type{Kind: TRecord, Name: "RangePair"}},
+		{Name: "yScale", Optionality: Optional, Type: Type{Kind: TRecord, Name: "DrawingScale"}},
 		{Name: "yStateKey", Optionality: Optional, Type: Type{Kind: TStr}},
 	}}
 	RecordDrawingManipulation = Record{Name: "DrawingManipulation", Fields: []Field{
@@ -1109,6 +1152,13 @@ var (
 		{Name: "x", Optionality: Optional, Type: Type{Kind: TRecord, Name: "DrawingAxisBinding"}},
 		{Name: "y", Optionality: Optional, Type: Type{Kind: TRecord, Name: "DrawingAxisBinding"}},
 		{Name: "zoom", Optionality: Optional, Type: Type{Kind: TRecord, Name: "DrawingAxisBinding"}},
+	}}
+	RecordDrawingScale = Record{Name: "DrawingScale", Fields: []Field{
+		{Name: "kind", Optionality: Required, Type: Type{Kind: TUnion, Name: "DrawingScaleKind"}},
+		{Name: "placeFrom", Optionality: Required, Type: Type{Kind: TFloat}},
+		{Name: "placeTo", Optionality: Required, Type: Type{Kind: TFloat}},
+		{Name: "valueFrom", Optionality: Required, Type: Type{Kind: TFloat}},
+		{Name: "valueTo", Optionality: Required, Type: Type{Kind: TFloat}},
 	}}
 	RecordEffectClass = Record{Name: "EffectClass", Fields: []Field{
 		{Name: "determinism", Optionality: Required, Type: Type{Kind: TEnum, Name: "DeterminismSource"}},
@@ -1333,10 +1383,10 @@ var Kinds = []*Kind{&KindBadge, &KindBox, &KindButton, &KindCallout, &KindChart,
 var Enums = []*Enum{&EnumAppearance, &EnumBoxKey, &EnumBoxRole, &EnumCaptureSource, &EnumChannelDirection, &EnumChartDataLabels, &EnumChartKind, &EnumChartLegendPosition, &EnumChartSeriesAxis, &EnumChartSeriesKind, &EnumChartSeriesRole, &EnumChartXScale, &EnumCompareOp, &EnumCurveMethod, &EnumDateStyle, &EnumDateTimeVariant, &EnumDeterminismSource, &EnumDurationStyle, &EnumDurationUnit, &EnumEmbedPermission, &EnumEmphasis, &EnumFileReadEncoding, &EnumFontVoice, &EnumHashStrictness, &EnumHostEffect, &EnumIconSize, &EnumImageAspect, &EnumImageFit, &EnumImageLoading, &EnumImageVariant, &EnumLinkProtection, &EnumLiveRegionKind, &EnumMathDisplay, &EnumModalityKind, &EnumMotion, &EnumNavigateTarget, &EnumOrientation, &EnumRelativeTimeUnit, &EnumScrollOrientation, &EnumSortDirection, &EnumStyleRole, &EnumStyleWeight, &EnumSurfaceRole, &EnumTextAnchor, &EnumTextDirection, &EnumTextFormat, &EnumTimeGrain, &EnumTimeStyle, &EnumToneVariant, &EnumTrackKind, &EnumTrendPolarity}
 
 // Unions is every union row, in idl.json order.
-var Unions = []*Union{&UnionAction, &UnionBinding, &UnionBoxLayout, &UnionCallResultTarget, &UnionCellFormat, &UnionCellKindErased, &UnionChartAnnotation, &UnionChartAnnotationRange, &UnionChartAnnotationX, &UnionChartScale, &UnionChartYScale, &UnionColumnWidth, &UnionCurveCommand, &UnionFormFieldKind, &UnionFormat, &UnionFragmentArg, &UnionHoleDecl, &UnionHoleValueSpace, &UnionLocalFlushTrigger, &UnionLocaleSource, &UnionMediaKind, &UnionScalar, &UnionShape, &UnionTextSource}
+var Unions = []*Union{&UnionAction, &UnionBinding, &UnionBoxLayout, &UnionCallResultTarget, &UnionCellFormat, &UnionCellKindErased, &UnionChartAnnotation, &UnionChartAnnotationRange, &UnionChartAnnotationX, &UnionChartHandleMove, &UnionChartScale, &UnionChartYScale, &UnionColumnWidth, &UnionCurveCommand, &UnionDrawingScaleKind, &UnionFormFieldKind, &UnionFormat, &UnionFragmentArg, &UnionHoleDecl, &UnionHoleValueSpace, &UnionLocalFlushTrigger, &UnionLocaleSource, &UnionMediaKind, &UnionScalar, &UnionShape, &UnionTextSource}
 
 // Records is every record row, in idl.json order.
-var Records = []*Record{&RecordAccessibility, &RecordAffordance, &RecordAffordanceAlias, &RecordButtonGroupItem, &RecordChartInterval, &RecordChartSeriesSpec, &RecordChartSort, &RecordColumnErased, &RecordCompareRule, &RecordContentHash, &RecordDateTimeRangePair, &RecordDefaultSort, &RecordDrawPoint, &RecordDrawStyle, &RecordDrawingAxisBinding, &RecordDrawingHandle, &RecordDrawingManipulation, &RecordEffectClass, &RecordFieldRule, &RecordFilterSpec, &RecordFormField, &RecordGuestChannel, &RecordInvokeArg, &RecordKeyBinding, &RecordMapMarker, &RecordMarkdownCitation, &RecordMetricComparison, &RecordRangePair, &RecordSelectOption, &RecordSelectOptionGroup, &RecordSemanticStyle, &RecordSrcSetEntry, &RecordStateBehaviour, &RecordStaticRows, &RecordStyleDelta, &RecordSwitchCase, &RecordTabHeader, &RecordTableCitation, &RecordTrackEntry, &RecordTransformParam, &RecordTreeItem, &RecordViewBox}
+var Records = []*Record{&RecordAccessibility, &RecordAffordance, &RecordAffordanceAlias, &RecordButtonGroupItem, &RecordChartHandle, &RecordChartInterval, &RecordChartSeriesSpec, &RecordChartSort, &RecordColumnErased, &RecordCompareRule, &RecordContentHash, &RecordDateTimeRangePair, &RecordDefaultSort, &RecordDrawPoint, &RecordDrawStyle, &RecordDrawingAxisBinding, &RecordDrawingHandle, &RecordDrawingManipulation, &RecordDrawingScale, &RecordEffectClass, &RecordFieldRule, &RecordFilterSpec, &RecordFormField, &RecordGuestChannel, &RecordInvokeArg, &RecordKeyBinding, &RecordMapMarker, &RecordMarkdownCitation, &RecordMetricComparison, &RecordRangePair, &RecordSelectOption, &RecordSelectOptionGroup, &RecordSemanticStyle, &RecordSrcSetEntry, &RecordStateBehaviour, &RecordStaticRows, &RecordStyleDelta, &RecordSwitchCase, &RecordTabHeader, &RecordTableCitation, &RecordTrackEntry, &RecordTransformParam, &RecordTreeItem, &RecordViewBox}
 
 // Ops is every TreeOp row, in idl.json order.
 var Ops = []*Op{&OpBatch, &OpEditNode, &OpInsertChild, &OpMoveNode, &OpPatchStyle, &OpRemoveNode, &OpReorderChildren, &OpReplaceBinding, &OpReplaceRoot, &OpUpdateAccessibility, &OpUpdateProp, &OpUpdateState, &OpUpdateStyle, &OpUpdateTooltip}
