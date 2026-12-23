@@ -2,6 +2,7 @@ package dataframe
 
 import (
 	"math"
+	"strings"
 	"testing"
 )
 
@@ -276,4 +277,53 @@ func TestUnitMismatchIsTheUnitCheck(t *testing.T) {
 			t.Errorf("%s without units: refused %v", what, err)
 		}
 	}
+}
+
+// A standard deviation over very small values, and over values whose squares
+// overflow, answers the reference's figure (fuaran-core#623) on every path that
+// computes one: a group, a pivot and a decimal column. No window function of this
+// evaluator is a standard deviation; its rolling mean over the same small values
+// is held beside them.
+func TestStdDevOfSmallValues(t *testing.T) {
+	keys := []Cell{CellStr("a"), CellStr("a"), CellStr("b"), CellStr("b"), CellStr("c"), CellStr("c")}
+	table := func(ty string, cells []Cell) Table {
+		return Table{
+			Schema:  Schema{{Name: "k", Type: TypeString}, {Name: "y", Type: ty}},
+			Columns: []Column{{Name: "k", Type: TypeString, Cells: keys[:len(cells)]}, {Name: "y", Type: ty, Cells: cells}},
+		}
+	}
+	floats := table(TypeFloat, []Cell{CellFloat(1e-200), CellFloat(3e-200), CellFloat(2e-310), CellFloat(6e-310), CellFloat(1e200), CellFloat(-1e200)})
+	zeros := "0." + strings.Repeat("0", 199)
+	decimals := table(TypeDecimal, []Cell{{Kind: TypeDecimal, Value: zeros + "1"}, {Kind: TypeDecimal, Value: zeros + "3"}})
+	group := GroupBy{Keys: []string{"k"}, Aggs: []Agg{{Name: "sd", Fn: "stddev", Of: "y"}}}
+	pivot := Pivot{Spec: PivotSpec{On: "k", Values: "y", Agg: "stddev"}}
+	window := Window{Spec: WindowSpec{PartitionBy: []string{"k"}, Fn: "rollingMean", Of: "y", As: "m"}}
+
+	eval := func(step Transform, in Table) []Column {
+		t.Helper()
+		out, err := EvalPipeline([]Transform{step}, in)
+		if err != nil {
+			t.Fatalf("%T: %v", step, err)
+		}
+		return out.Columns
+	}
+	want := func(name string, got []Cell, expected ...float64) {
+		t.Helper()
+		if len(got) != len(expected) {
+			t.Fatalf("%s: %d cells, want %d", name, len(got), len(expected))
+		}
+		for i, e := range expected {
+			if got[i] != CellFloat(e) {
+				t.Errorf("%s: row %d is %v, want %v", name, i, got[i], e)
+			}
+		}
+	}
+	want("group", eval(group, floats)[1].Cells, 1e-200, 2e-310, 1e200)
+	pivoted := eval(pivot, floats)
+	want("pivot a", pivoted[0].Cells, 1e-200)
+	want("pivot b", pivoted[1].Cells, 2e-310)
+	want("pivot c", pivoted[2].Cells, 1e200)
+	want("decimal group", eval(group, decimals)[1].Cells, 1e-200)
+	means := eval(window, floats)[2].Cells
+	want("rolling mean", []Cell{means[1], means[3]}, 2e-200, 4e-310)
 }

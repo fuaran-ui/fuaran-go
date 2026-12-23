@@ -79,8 +79,9 @@ func loadDataframeParity(t *testing.T) []parityVector {
 }
 
 const (
-	noKMeans = "this host's evaluator has no k-means step: its codec does not decode a kmeans pipeline"
-	noInt64  = "this host's table model holds no 64-bit integer column: its codec does not decode an int64 source"
+	noEffectiveN = "this host's evaluator has no weighted aggregate: its codec does not decode an effectiveN group-by"
+	noKMeans     = "this host's evaluator has no k-means step: its codec does not decode a kmeans pipeline"
+	noInt64      = "this host's table model holds no 64-bit integer column: its codec does not decode an int64 source"
 )
 
 // dataframeParityNotRun names each vector this host does not evaluate, and why
@@ -93,6 +94,7 @@ var dataframeParityNotRun = map[string]string{
 	"int64-groupby-sum-exact":        noInt64,
 	"int64-derive-int-exact":         noInt64,
 	"err-int64-beside-float":         noInt64,
+	"effectiven-small-weights":       noEffectiveN,
 }
 
 func TestDataframeParity(t *testing.T) {

@@ -1286,27 +1286,106 @@ func presentNums(cells []Cell) []float64 {
 	return out
 }
 
-// floatAgg is mean / stddev (the population form) / median over the present
-// numbers, in their order; null over none.
+// minNormal is the smallest positive normal float, 2^-1022. A quantity below it
+// has lost significand bits.
+const minNormal = 0x1p-1022
+
+func isFinite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
+
+// powerOfTwoScale is the power of two that brings the largest magnitude of
+// finite values into (1/2, 1]: halved while that magnitude is above one, doubled
+// while it is at most a half, up to 2^1000 (past which every square is normal).
+// It is one where every value is zero.
+func powerOfTwoScale(xs []float64) float64 {
+	var maxAbs float64
+	for _, x := range xs {
+		maxAbs = math.Max(maxAbs, math.Abs(x))
+	}
+	scale := 1.0
+	for maxAbs*scale > 1.0 {
+		scale *= 0.5
+	}
+	for maxAbs > 0 && maxAbs*scale <= 0.5 && scale < 0x1p1000 {
+		scale *= 2.0
+	}
+	return scale
+}
+
+// populationStdDev is the plain formula over the values times scale, with the
+// mean of their squared deviations. Each product is converted (float64(...)) so
+// that no architecture fuses it into the following sum, which would move the
+// last bit and with it the wire bytes.
+func populationStdDev(xs []float64, scale float64) (deviation, meanSquare float64) {
+	n := float64(len(xs))
+	var total float64
+	for _, x := range xs {
+		total += float64(x * scale)
+	}
+	mean := total / n
+	var squares float64
+	for _, x := range xs {
+		d := float64(x*scale) - mean
+		squares += float64(d * d)
+	}
+	meanSquare = squares / n
+	return math.Sqrt(meanSquare), meanSquare
+}
+
+// recurrenceStdDev is the standard deviation by Welford's recurrence over the
+// scaled values, where no intermediate can leave the float range.
+func recurrenceStdDev(xs []float64) float64 {
+	scale := powerOfTwoScale(xs)
+	var mean, m2 float64
+	for i, x := range xs {
+		y := float64(x * scale)
+		d := y - mean
+		mean += d / float64(i+1)
+		m2 += float64(d * (y - mean))
+	}
+	return math.Sqrt(m2/float64(len(xs))) / scale
+}
+
+// floatStdDev is the POPULATION standard deviation, as the reference computes it
+// (fuaran-core#623): the plain formula; over finite values, the same formula at
+// a power of two where the mean squared deviation fell below the normal range,
+// and the scaled recurrence where the plain formula overflowed. A deviation that
+// is itself past the float range is refused.
+func floatStdDev(nums []float64) (Cell, *EvalError) {
+	if len(nums) == 0 {
+		return Null, nil
+	}
+	deviation, meanSquare := populationStdDev(nums, 1.0)
+	allFinite := true
+	for _, x := range nums {
+		allFinite = allFinite && isFinite(x)
+	}
+	switch {
+	case !allFinite || (isFinite(deviation) && meanSquare >= minNormal):
+		return CellFloat(deviation), nil
+	case isFinite(deviation):
+		scale := powerOfTwoScale(nums)
+		scaled, _ := populationStdDev(nums, scale)
+		return CellFloat(scaled / scale), nil
+	}
+	deviation = recurrenceStdDev(nums)
+	if !isFinite(deviation) {
+		return Cell{}, evalErr(AggError, "stddev overflowed the float range")
+	}
+	return CellFloat(deviation), nil
+}
+
+// floatAgg is mean / median over the present numbers, in their order; null over
+// none.
 func floatAgg(fn string, nums []float64) Cell {
 	if len(nums) == 0 {
 		return Null
 	}
-	n := float64(len(nums))
-	var s float64
-	for _, x := range nums {
-		s += x
-	}
-	switch fn {
-	case "mean":
-		return CellFloat(s / n)
-	case "stddev":
-		mean := s / n
-		var v float64
+	if fn == "mean" {
+		var s float64
 		for _, x := range nums {
-			v += (x - mean) * (x - mean)
+			s += x
 		}
-		return CellFloat(math.Sqrt(v / n))
+		return CellFloat(s / float64(len(nums)))
 	}
 	// median
 	sorted := append([]float64(nil), nums...)
@@ -1385,7 +1464,9 @@ func aggCells(fn, srcType string, cells []Cell) (Cell, *EvalError) {
 			s += n
 		}
 		return CellFloat(s), nil
-	case "mean", "stddev", "median":
+	case "stddev":
+		return floatStdDev(presentNums(cells))
+	case "mean", "median":
 		return floatAgg(fn, presentNums(cells)), nil
 	}
 	return extreme(fn == "min", present), nil
@@ -1445,6 +1526,9 @@ func aggDecimals(fn string, cells []Cell) (Cell, *EvalError) {
 				return Cell{}, evalErr(AggError, "the decimal "+c.Value.(string)+" is past the float range, and "+fn+" is a float")
 			}
 			nums = append(nums, f)
+		}
+		if fn == "stddev" {
+			return floatStdDev(nums)
 		}
 		return floatAgg(fn, nums), nil
 	}
