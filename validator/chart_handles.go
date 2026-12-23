@@ -71,11 +71,14 @@ func (c aChart) hasNumberAxis() bool {
 var timestamp = regexp.MustCompile(
 	`^\d{4}-\d\d-\d\d(T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)?)?$`)
 
-// place is where the chart's time axis puts a date: a day on a Temporal axis,
-// which discards the time of day, and a millisecond of UTC on an Instant one. NaN
-// where the axis has no place for it.
-func (c aChart) place(iso string) float64 {
-	if textAt(c, "xScale") != "Instant" && len(iso) >= 10 && (len(iso) == 10 || iso[10] == 'T') {
+// place is where the chart's time axis puts a date.
+func (c aChart) place(iso string) float64 { return timePlace(iso, textAt(c, "xScale") == "Instant") }
+
+// timePlace is where an axis of dates puts one: a day on a Temporal axis, which
+// discards the time of day, and a millisecond of UTC on an Instant one. NaN where the
+// axis has no place for it.
+func timePlace(iso string, instant bool) float64 {
+	if !instant && len(iso) >= 10 && (len(iso) == 10 || iso[10] == 'T') {
 		iso = iso[:10]
 	}
 	if !timestamp.MatchString(iso) {
@@ -111,8 +114,14 @@ func chartHandleProblem(c aChart, handles wire.Arr, index int) string {
 	moves, _ := handle.Fields["moves"].(wire.Obj)
 	earlier := handles[:index]
 	switch c.kind() {
-	case "Pie", "Donut", "Heatmap":
+	case "Pie", "Donut", "Heatmap", "Treemap":
 		return "has nothing to move on a " + strings.ToLower(c.kind())
+	case "BoxPlot":
+		return "has nothing to move on a box plot"
+	case "RangeBar":
+		return "has nothing to move on a range bar"
+	case "Sankey":
+		return "has nothing to move on a flow diagram"
 	}
 	if _, faceted := optPresentField(c, "facetField"); faceted {
 		return "cannot move on a faceted chart, which has an axis in every panel"

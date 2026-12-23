@@ -394,6 +394,12 @@ day, and the validator names a handle that could not be dragged (`FUARAN217`) an
 that could not be turned back into a value (`FUARAN216`), so an author is told here and not
 by the client that leaves the handle out.
 
+**Nor do the kinds drawn from what their rows hold.** `BoxPlot`, `RangeBar`, `Treemap` and
+`Sankey` round-trip and pass through as every other chart does. The validator reads their
+columns, and their rows where they are in the tree, and refuses (`FUARAN218`) in the words a
+host that draws them does: a box out of order, a span that ends before it starts, a negative
+tile, flows in a circle.
+
 **The CODEC leg is adopted, and that is a separate obligation.** The decoder
 carries the slot structurally — so a conformant document round-trips
 byte-for-byte — and refuses three things at the wire boundary: a non-finite

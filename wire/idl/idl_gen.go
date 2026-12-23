@@ -3,7 +3,7 @@
 package idl
 
 // SourceSHA256 is the SHA-256 of the idl.json bytes this file was generated from.
-const SourceSHA256 = "3dc5833179bc675b993aa1b6aaa3a40ed0963fb5a5548f40f4156be90aa5b53b"
+const SourceSHA256 = "49342820a694a567f77eefd79d12938859478005ecbfb58d2c853e91dddb841c"
 
 // SourceVersion is the idl.json format version.
 const SourceVersion = 1
@@ -77,6 +77,8 @@ var (
 		{Name: "brushStateKey", Optionality: Optional, Type: Type{Kind: TStr}},
 		{Name: "showNavigator", Optionality: OmitDefault, Default: "false", Type: Type{Kind: TBool}},
 		{Name: "handles", Optionality: OmitDefault, Default: "[]", Type: Type{Kind: TList, Elem: &Type{Kind: TRecord, Name: "ChartHandle"}}},
+		{Name: "outlierField", Optionality: Optional, Type: Type{Kind: TStr}},
+		{Name: "groupField", Optionality: Optional, Type: Type{Kind: TStr}},
 		{Name: "onPointClick", Optionality: Optional, Type: Type{Kind: TFn, Wire: "<closure>"}},
 	}}
 	KindCodeBlock = Kind{Tag: "CodeBlock", Category: "Display", Fields: []Field{
@@ -361,7 +363,7 @@ var (
 	EnumCaptureSource       = Enum{Name: "CaptureSource", Cases: []string{"Camera", "Microphone"}}
 	EnumChannelDirection    = Enum{Name: "ChannelDirection", Cases: []string{"OutOnly", "TwoWay"}}
 	EnumChartDataLabels     = Enum{Name: "ChartDataLabels", Cases: []string{"Off", "Ends"}}
-	EnumChartKind           = Enum{Name: "ChartKind", Cases: []string{"Line", "Bar", "Area", "Pie", "Scatter", "Heatmap", "Donut", "Histogram"}}
+	EnumChartKind           = Enum{Name: "ChartKind", Cases: []string{"Line", "Bar", "Area", "Pie", "Scatter", "Heatmap", "Donut", "Histogram", "BoxPlot", "RangeBar", "Treemap", "Sankey"}}
 	EnumChartLegendPosition = Enum{Name: "ChartLegendPosition", Cases: []string{"Top", "Right", "Bottom", "None", "EndsWithSeries"}}
 	EnumChartSeriesAxis     = Enum{Name: "ChartSeriesAxis", Cases: []string{"Primary", "Secondary"}}
 	EnumChartSeriesKind     = Enum{Name: "ChartSeriesKind", Cases: []string{"Bar", "Line", "Area"}}
@@ -709,6 +711,8 @@ var (
 		{Tag: "SymLog", Fields: []Field{
 			{Name: "linearThreshold", Optionality: Required, Type: Type{Kind: TFloat}},
 		}},
+		{Tag: "Temporal", Fields: []Field{}},
+		{Tag: "Instant", Fields: []Field{}},
 	}}
 	UnionColumnWidth = Union{Name: "ColumnWidth", Cases: []Case{
 		{Tag: "Auto", Fields: []Field{}},
