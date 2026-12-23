@@ -17,11 +17,17 @@ const (
 	datedOf = spanOf + `,"yScale":{"$type":"Temporal"}`
 	tileOf  = `"kind":"Treemap","xField":"product","yFields":["sales"]`
 	flowOf  = `"kind":"Sankey","xField":"from","yFields":["to","amount"]`
+	mapOf   = `"kind":"Choropleth","xField":"ward","yFields":["rate"],"regions":[%s]`
+	square  = `[0,0,4,0,4,4,0,4]`
 )
 
 func chartOver(members, rows string) string {
 	return fmt.Sprintf(`{"id":"c","kind":{"$type":"Chart",%s,"source":{"$type":"Static","value":[%s]}}}`, members, rows)
 }
+
+func regionOf(key, rings string) string { return fmt.Sprintf(`{"key":%q,"outline":[%s]}`, key, rings) }
+
+func mapOver(regions ...string) string { return fmt.Sprintf(mapOf, strings.Join(regions, ",")) }
 
 func flowsOf(links ...[2]string) string {
 	rows := make([]string, len(links))
@@ -43,6 +49,18 @@ func TestFUARAN218NamesWhatCannotBeDrawn(t *testing.T) {
 		{"negative value -1.5 for 'A'", tileOf, `{"product":"A","sales":-1.5}`},
 		{"negative value -1 from 'A' to 'B'", flowOf, `{"from":"A","to":"B","amount":-1}`},
 		{"in a circle, 'A' to 'A';", flowOf, flowsOf([2]string{"A", "A"})},
+		{"has no regions;", mapOver(), ""},
+		{"has a region with no key", mapOver(regionOf("", square)), ""},
+		{"region 'A' with no outline", mapOver(regionOf("A", "")), ""},
+		{"with an outline of 501 rings", mapOver(regionOf("A", square+strings.Repeat(","+square, 500))), ""},
+		{"a ring of 3 numbers", mapOver(regionOf("A", "[0,0,1]")), ""},
+		{"a ring of 2 points", mapOver(regionOf("A", "[0,0,1,1]")), ""},
+		{"a coordinate that is no finite", mapOver(regionOf("A", "[0,0,1e200,0,1,1]")), ""},
+		{"whose outline has no area", mapOver(regionOf("A", "[0,0,1,0,2,0]")), ""},
+		{"has 2 regions with the key 'A'", mapOver(regionOf("A", square), regionOf("B", square), regionOf("A", square)), ""},
+		{"has 2001 regions", mapOver(strings.Split(strings.Repeat(regionOf("A", square)+"|", 2_001), "|")[:2_001]...), ""},
+		{"has outlines of 30001 points", mapOver(regionOf("A", "[0,0"+strings.Repeat(",1,2", 30_000)+"]")), ""},
+		{"has 2 rows for the region 'A'", mapOver(regionOf("A", square)), `{"ward":"A","rate":1},{"ward":"A","rate":2}`},
 	} {
 		found := messagesOf(t, chartOver(c.members, c.rows), "FUARAN218")
 		if len(found) != 1 || !strings.Contains(found[0], c.words) {
@@ -58,6 +76,8 @@ func TestFUARAN218NamesWhatCannotBeDrawn(t *testing.T) {
 		// Stated series are another rule's finding, and leave the columns to be any number.
 		chartOver(`"kind":"Treemap","xField":"p","yFields":[],"series":[{"field":"sales"}]`, `{"p":"A","sales":2}`),
 		chartOver(`"kind":"Bar","xField":"p","yFields":["sales"]`, `{"p":"A","sales":-2}`),
+		// A row that names no region is counted by the drawing, however many do.
+		chartOver(mapOver(regionOf("A", square)), `{"ward":"B","rate":1},{"ward":"B","rate":1},{"ward":"A","rate":-1}`),
 	} {
 		if found := messagesOf(t, clean, "FUARAN218"); len(found) != 0 {
 			t.Errorf("%s: %q", clean, found)
@@ -85,10 +105,11 @@ func TestFUARAN218NamesTheSameCircleInAnyOrder(t *testing.T) {
 	}
 }
 
-func TestFUARAN217SaysNoneOfTheFourHasAnythingToMove(t *testing.T) {
+func TestFUARAN217SaysNoneOfTheFiveHasAnythingToMove(t *testing.T) {
 	handle := `,"handles":[` + moving("T", lineAt("5", "0", "10"), "t", "") + "]"
 	for kind, members := range map[string]string{
 		"box plot": boxOf, "range bar": spanOf, "treemap": tileOf, "flow diagram": flowOf,
+		"map": mapOver(regionOf("A", square)),
 	} {
 		found := messagesOf(t, chartOver(members+handle, ""), "FUARAN217")
 		if len(found) != 1 || !strings.Contains(found[0], "nothing to move on a "+kind) {
@@ -101,7 +122,7 @@ func TestFUARAN217SaysNoneOfTheFourHasAnythingToMove(t *testing.T) {
 // drawing says it was refused for, and it refuses no chart that is drawn.
 func TestFUARAN218AgreesWithEveryDrawing(t *testing.T) {
 	inputs, _ := filepath.Glob(filepath.Join(corpusroot.ForTest(t), "chart-lowering", "marks", "*.input.json"))
-	if len(inputs) < 62 {
+	if len(inputs) < 86 {
 		t.Fatalf("%d cases", len(inputs))
 	}
 	refused := 0
@@ -140,7 +161,7 @@ func TestFUARAN218AgreesWithEveryDrawing(t *testing.T) {
 			t.Errorf("%s: %q", filepath.Base(path), found)
 			continue
 		}
-		words := strings.TrimSuffix(strings.TrimPrefix(found[0], "chart 'c' "), " (Phase 3130)")
+		words, _, _ := strings.Cut(strings.TrimPrefix(found[0], "chart 'c' "), " (Phase ")
 		if !strings.Contains(read(".expected."), words) {
 			t.Errorf("%s: %q is not what its drawing says", filepath.Base(path), words)
 		}

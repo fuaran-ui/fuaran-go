@@ -1314,27 +1314,37 @@ func checkChartHandles(nodeID string, kind wire.Obj, path string, findings *[]Fi
 	}
 }
 
-// checkChartMarks enforces FUARAN218 (Phase 3130): a box plot, a range bar, a treemap or
-// a flow diagram names the columns it reads, and its rows can be drawn.
+// checkChartMarks enforces FUARAN218 (Phases 3130 and 3131): a box plot, a range bar, a
+// treemap, a flow diagram or a map names the columns it reads, and its regions and its rows
+// can be drawn.
 func checkChartMarks(nodeID string, kind wire.Obj, path string, findings *[]Finding) {
+	chart := aChart(kind.Fields)
+	phase := 3130
+	if chart.kind() == "Choropleth" {
+		phase = 3131
+	}
 	refuse := func(member, problem string) {
 		*findings = append(*findings, Finding{
 			Code: "FUARAN218", Path: path + "." + member,
-			Message:  fmt.Sprintf("chart '%s' %s (Phase 3130)", nodeID, problem),
+			Message:  fmt.Sprintf("chart '%s' %s (Phase %d)", nodeID, problem, phase),
 			Severity: SeverityError,
 		})
 	}
-	chart := aChart(kind.Fields)
 	if _, isOne := markColumns[chart.kind()]; !isOne {
 		return
 	}
 	if _, formatted := optPresentField(chart, "valueFormat"); formatted && chart.endsOn() != "" {
 		refuse("valueFormat", "declares valueFormat for ends that are dates, which the axis writes itself; drop valueFormat")
 	}
-	if problem := chart.markFieldProblem(); problem != "" {
-		// A chart that states series is refused for those, and may name any number of columns.
-		if _, stated := optPresentField(chart, "series"); !stated {
-			refuse("yFields", problem)
+	// A chart that states series is refused for those, and may name any number of columns.
+	_, stated := optPresentField(chart, "series")
+	member, problem := "yFields", chart.markFieldProblem()
+	if problem == "" {
+		member, problem = "regions", chart.regionProblem()
+	}
+	if problem != "" {
+		if !stated {
+			refuse(member, problem)
 		}
 		return
 	}

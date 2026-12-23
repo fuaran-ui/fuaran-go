@@ -398,7 +398,8 @@ by the client that leaves the handle out.
 `Sankey` round-trip and pass through as every other chart does. The validator reads their
 columns, and their rows where they are in the tree, and refuses (`FUARAN218`) in the words a
 host that draws them does: a box out of order, a span that ends before it starts, a negative
-tile, flows in a circle.
+tile, flows in a circle. `Choropleth`, a map of regions, is the same: its regions are read too,
+wherever its rows are, and one with no ring to draw or a key it shares is refused.
 
 **The CODEC leg is adopted, and that is a separate obligation.** The decoder
 carries the slot structurally — so a conformant document round-trips

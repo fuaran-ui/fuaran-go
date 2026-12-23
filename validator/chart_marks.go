@@ -10,12 +10,12 @@ import (
 	"github.com/fuaran-ui/fuaran-go/wire"
 )
 
-// What a box plot, a range bar, a treemap and a flow diagram are given to draw
-// (Phase 3130, WIRE_FORMAT.md section 3.6.51): their columns, and their rows where
-// they are in the tree. This host draws no chart, so an author is told here, in the
+// What a box plot, a range bar, a treemap and a flow diagram (Phase 3130,
+// WIRE_FORMAT.md section 3.6.51) and a map (Phase 3131, chart_regions.go) are given to
+// draw: their columns, and their rows where they are in the tree. This host draws no chart, so an author is told here, in the
 // words a host that draws it refuses it with. Those words follow "the chart".
 
-// markColumns is how many value columns each of the four reads, by position, and
+// markColumns is how many value columns each of the five reads, by position, and
 // what they are.
 var markColumns = map[string]struct {
 	reads int
@@ -27,6 +27,7 @@ var markColumns = map[string]struct {
 	"Treemap":  {1, "a tile has one size, so name the one column that holds its value"},
 	"Sankey": {2, "a flow has an end and a size, so name the columns of its target and its value, " +
 		"in that order"},
+	"Choropleth": {1, "a region has one fill, so name the one column that holds its value"},
 }
 
 // endsOn is the calendar a range bar's two ends stand on, "Temporal" or "Instant",
@@ -129,6 +130,8 @@ func (c aChart) markRowsProblem(rows []markRow) string {
 		}
 	case "Sankey":
 		return c.flowsProblem(rows)
+	case "Choropleth":
+		return c.regionRowsProblem(rows)
 	}
 	return ""
 }

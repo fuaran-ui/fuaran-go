@@ -122,6 +122,8 @@ func chartHandleProblem(c aChart, handles wire.Arr, index int) string {
 		return "has nothing to move on a range bar"
 	case "Sankey":
 		return "has nothing to move on a flow diagram"
+	case "Choropleth":
+		return "has nothing to move on a map"
 	}
 	if _, faceted := optPresentField(c, "facetField"); faceted {
 		return "cannot move on a faceted chart, which has an axis in every panel"
