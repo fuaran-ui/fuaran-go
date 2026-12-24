@@ -67,6 +67,7 @@ const (
 	TypeError        = core.TypeError
 	TypeMismatch     = core.TypeMismatch
 	UnboundParam     = core.UnboundParam
+	UnitMismatch     = core.UnitMismatch
 	UnknownColumn    = core.UnknownColumn
 	UnknownType      = core.UnknownType
 	UnresolvedSource = core.UnresolvedSource
