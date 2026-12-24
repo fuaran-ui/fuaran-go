@@ -410,3 +410,124 @@ func TestIntArithmeticStaysInsideInt32(t *testing.T) {
 		}
 	}
 }
+
+// Phase 3265: an aggregate over finite values answers a finite figure or is
+// refused by name. A sum past the float range or the int32 band is an
+// OverflowError; a mean and a median past the range of their plain formula are
+// taken another way. Each figure is the reference's, by a group and by a pivot.
+func TestAggregatesPastTheirRange(t *testing.T) {
+	aggregate := func(fn, ty string, cells []Cell) (Cell, *EvalError) {
+		t.Helper()
+		keys := make([]Cell, len(cells))
+		for i := range keys {
+			keys[i] = CellStr("a")
+		}
+		in := Table{
+			Schema:  Schema{{Name: "k", Type: TypeString}, {Name: "y", Type: ty}},
+			Columns: []Column{{Name: "k", Type: TypeString, Cells: keys}, {Name: "y", Type: ty, Cells: cells}},
+		}
+		group, groupErr := EvalPipeline([]Transform{GroupBy{Aggs: []Agg{{Name: "a", Fn: fn, Of: "y"}}}}, in)
+		pivot, pivotErr := EvalPipeline([]Transform{Pivot{Spec: PivotSpec{On: "k", Values: "y", Agg: fn}}}, in)
+		if groupErr != nil || pivotErr != nil {
+			if groupErr == nil || pivotErr == nil || *groupErr != *pivotErr {
+				t.Errorf("%s over %v: a group gives %v, a pivot %v", fn, cells, groupErr, pivotErr)
+			}
+			return Cell{}, groupErr
+		}
+		g, p := group.Columns[0].Cells[0], pivot.Columns[0].Cells[0]
+		if !sameBits(g, p) {
+			t.Errorf("%s over %v: a group answers %v, a pivot %v", fn, cells, g, p)
+		}
+		return g, nil
+	}
+	floats := func(xs ...float64) []Cell {
+		out := make([]Cell, len(xs))
+		for i, x := range xs {
+			out[i] = CellFloat(x)
+		}
+		return out
+	}
+	ints := func(xs ...int64) []Cell {
+		out := make([]Cell, len(xs))
+		for i, x := range xs {
+			out[i] = CellInt(x)
+		}
+		return out
+	}
+	const greatest = math.MaxFloat64
+	inf, nan := math.Inf(1), math.NaN()
+	// Twenty values of the greatest magnitude, whose deviation rounds past the range.
+	var deviates []float64
+	for _, sign := range "++++-++---+---+---++" {
+		if sign == '+' {
+			deviates = append(deviates, greatest)
+		} else {
+			deviates = append(deviates, -greatest)
+		}
+	}
+	large := Cell{Kind: TypeDecimal, Value: "17" + strings.Repeat("0", 307)}
+
+	for _, c := range []struct {
+		fn, ty string
+		cells  []Cell
+		detail string
+	}{
+		{"sum", TypeFloat, floats(1.7e308, 1.7e308), "sum overflowed the float range"},
+		{"sum", TypeFloat, floats(-1.7e308, -1.7e308), "sum overflowed the float range"},
+		// A float total has no second form: one that left the range on the way is refused.
+		{"sum", TypeFloat, floats(1.7e308, 1.7e308, -1.7e308), "sum overflowed the float range"},
+		{"stddev", TypeFloat, floats(deviates...), "stddev overflowed the float range"},
+		{"sum", TypeInt, ints(2147483647, 1), "sum overflowed int32: 2147483648"},
+		{"sum", TypeInt, append(ints(-2147483648, -1), Null), "sum overflowed int32: -2147483649"},
+	} {
+		want := EvalError{Code: OverflowError, Detail: c.detail}
+		if got, err := aggregate(c.fn, c.ty, c.cells); err == nil || *err != want {
+			t.Errorf("%s over %v = %v, %v; want %v", c.fn, c.cells, got, err, &want)
+		}
+	}
+
+	for _, c := range []struct {
+		fn, ty string
+		cells  []Cell
+		want   Cell
+	}{
+		{"mean", TypeFloat, floats(1.7e308, 1.7e308), CellFloat(1.7e308)},
+		{"mean", TypeFloat, append(floats(greatest, greatest, greatest), Null), CellFloat(greatest)},
+		{"median", TypeFloat, floats(1.7e308, 1.7e308), CellFloat(1.7e308)},
+		{"median", TypeFloat, floats(-1.7e308, -1, -1.7e308, -1.7e308), CellFloat(-1.7e308)},
+		{"mean", TypeDecimal, []Cell{large, large}, CellFloat(1.7e308)},
+		{"median", TypeDecimal, []Cell{large, large}, CellFloat(1.7e308)},
+		{"sum", TypeInt, ints(2147483646, 1), CellInt(2147483647)},
+		{"sum", TypeInt, ints(-2147483647, -1), CellInt(-2147483648)},
+		{"sum", TypeInt, ints(2147483647, 1, -2), CellInt(2147483646)},
+		// Below here nothing overflows over finite values, and every answer is as it was.
+		{"sum", TypeFloat, floats(inf, 1.7e308, 1.7e308), CellFloat(inf)},
+		{"sum", TypeFloat, floats(1.7e308, 1.7e308, -inf), CellFloat(nan)},
+		{"sum", TypeFloat, floats(nan, 1), CellFloat(nan)},
+		{"mean", TypeFloat, floats(-inf, 1), CellFloat(-inf)},
+		{"mean", TypeFloat, floats(inf, -inf), CellFloat(nan)},
+		{"median", TypeFloat, floats(1.7e308, inf), CellFloat(inf)},
+		{"median", TypeFloat, floats(1, nan), CellFloat(nan)},
+		{"stddev", TypeFloat, floats(1, inf), CellFloat(nan)},
+		{"sum", TypeFloat, floats(0.1, 0.2, 0.3), CellFloat(0.6000000000000001)},
+		{"mean", TypeFloat, floats(0.1, 0.2, 0.3), CellFloat(0.20000000000000004)},
+		{"median", TypeFloat, floats(0.1, 0.2), CellFloat(0.15000000000000002)},
+		{"mean", TypeInt, ints(2147483647, 2147483647), CellFloat(2147483647)},
+		{"sum", TypeInt, []Cell{Null}, Null},
+		{"sum", TypeFloat, []Cell{Null}, Null},
+	} {
+		if got, err := aggregate(c.fn, c.ty, c.cells); err != nil || !sameBits(got, c.want) {
+			t.Errorf("%s over %v = %v, %v; want %v", c.fn, c.cells, got, err, c.want)
+		}
+	}
+}
+
+// sameBits is cell equality with every NaN one value.
+func sameBits(a, b Cell) bool {
+	x, okx := a.Value.(float64)
+	y, oky := b.Value.(float64)
+	if okx && oky {
+		return math.Float64bits(x) == math.Float64bits(y) || (math.IsNaN(x) && math.IsNaN(y))
+	}
+	return a == b
+}

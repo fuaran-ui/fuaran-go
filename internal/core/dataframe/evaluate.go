@@ -1338,18 +1338,37 @@ func populationStdDev(xs []float64, scale float64) (deviation, meanSquare float6
 	return math.Sqrt(meanSquare), meanSquare
 }
 
-// recurrenceStdDev is the standard deviation by Welford's recurrence over the
-// scaled values, where no intermediate can leave the float range.
-func recurrenceStdDev(xs []float64) float64 {
+// scaledMoments is the mean and the population standard deviation by Welford's
+// recurrence over the scaled values, where no intermediate can leave the float
+// range. Taken only where a plain formula overflowed over finite values.
+func scaledMoments(xs []float64) (mean, deviation float64) {
 	scale := powerOfTwoScale(xs)
-	var mean, m2 float64
+	var m2 float64
 	for i, x := range xs {
 		y := float64(x * scale)
 		d := y - mean
 		mean += d / float64(i+1)
 		m2 += float64(d * (y - mean))
 	}
-	return math.Sqrt(m2/float64(len(xs))) / scale
+	return mean / scale, math.Sqrt(m2/float64(len(xs))) / scale
+}
+
+func allFinite(xs []float64) bool {
+	for _, x := range xs {
+		if !isFinite(x) {
+			return false
+		}
+	}
+	return true
+}
+
+// finiteOr is a float answer over finite values: itself where it is finite, and
+// a named overflow where it is not.
+func finiteOr(what string, f float64) (Cell, *EvalError) {
+	if !isFinite(f) {
+		return Cell{}, evalErr(OverflowError, what+" overflowed the float range")
+	}
+	return CellFloat(f), nil
 }
 
 // floatStdDev is the POPULATION standard deviation, as the reference computes it
@@ -1358,50 +1377,59 @@ func recurrenceStdDev(xs []float64) float64 {
 // and the scaled recurrence where the plain formula overflowed. A deviation that
 // is itself past the float range is refused.
 func floatStdDev(nums []float64) (Cell, *EvalError) {
-	if len(nums) == 0 {
-		return Null, nil
-	}
 	deviation, meanSquare := populationStdDev(nums, 1.0)
-	allFinite := true
-	for _, x := range nums {
-		allFinite = allFinite && isFinite(x)
-	}
 	switch {
-	case !allFinite || (isFinite(deviation) && meanSquare >= minNormal):
+	case !allFinite(nums) || (isFinite(deviation) && meanSquare >= minNormal):
 		return CellFloat(deviation), nil
 	case isFinite(deviation):
 		scale := powerOfTwoScale(nums)
 		scaled, _ := populationStdDev(nums, scale)
 		return CellFloat(scaled / scale), nil
 	}
-	deviation = recurrenceStdDev(nums)
-	if !isFinite(deviation) {
-		return Cell{}, evalErr(AggError, "stddev overflowed the float range")
-	}
-	return CellFloat(deviation), nil
+	_, deviation = scaledMoments(nums)
+	return finiteOr("stddev", deviation)
 }
 
-// floatAgg is mean / median over the present numbers, in their order; null over
-// none.
-func floatAgg(fn string, nums []float64) Cell {
+// floatAgg is sum / mean / median / stddev over the present numbers, in their
+// order; null over none. None answers an infinity over finite values (Phase
+// 3265): where the plain formula overflows, the mean is taken again by the
+// scaled recurrence, the median halves before it adds, and a sum, which has no
+// second form, is refused.
+func floatAgg(fn string, nums []float64) (Cell, *EvalError) {
 	if len(nums) == 0 {
-		return Null
+		return Null, nil
+	}
+	switch fn {
+	case "stddev":
+		return floatStdDev(nums)
+	case "median":
+		sorted := append([]float64(nil), nums...)
+		sort.SliceStable(sorted, func(i, j int) bool { return compareFloat(sorted[i], sorted[j]) < 0 })
+		mid := len(sorted) / 2
+		if len(sorted)%2 == 1 {
+			return CellFloat(sorted[mid]), nil
+		}
+		a, b := sorted[mid-1], sorted[mid]
+		plain := (a + b) / 2.0
+		if isFinite(plain) || !isFinite(a) || !isFinite(b) {
+			return CellFloat(plain), nil
+		}
+		return finiteOr(fn, a/2.0+b/2.0)
+	}
+	var plain float64
+	for _, x := range nums {
+		plain += x
 	}
 	if fn == "mean" {
-		var s float64
-		for _, x := range nums {
-			s += x
-		}
-		return CellFloat(s / float64(len(nums)))
+		plain /= float64(len(nums))
 	}
-	// median
-	sorted := append([]float64(nil), nums...)
-	sort.SliceStable(sorted, func(i, j int) bool { return compareFloat(sorted[i], sorted[j]) < 0 })
-	mid := len(sorted) / 2
-	if len(sorted)%2 == 1 {
-		return CellFloat(sorted[mid])
+	if isFinite(plain) || !allFinite(nums) {
+		return CellFloat(plain), nil
 	}
-	return CellFloat((sorted[mid-1] + sorted[mid]) / 2.0)
+	if fn == "mean" {
+		plain, _ = scaledMoments(nums)
+	}
+	return finiteOr(fn, plain)
 }
 
 // extreme is min (keeping the FIRST of equals) or max (keeping the LAST) of the
@@ -1454,27 +1482,19 @@ func aggCells(fn, srcType string, cells []Cell) (Cell, *EvalError) {
 			return cells[len(cells)-1], nil
 		}
 		return Null, nil
-	case "sum":
+	case "sum", "mean", "median", "stddev":
 		nums := presentNums(cells)
-		if len(nums) == 0 {
-			return Null, nil
+		if fn != "sum" || srcType != TypeInt || len(nums) == 0 {
+			return floatAgg(fn, nums)
 		}
-		if srcType == TypeInt {
-			var s int64
-			for _, n := range nums {
-				s += int64(n)
-			}
-			return CellInt(s), nil
-		}
-		var s float64
+		// Exact, and checked ONCE, at the end: a running total may leave the
+		// int32 band and return. An int64 holds it, since 2^32 rows of the
+		// greatest magnitude an int column holds would be needed to pass one.
+		var total int64
 		for _, n := range nums {
-			s += n
+			total += int64(n)
 		}
-		return CellFloat(s), nil
-	case "stddev":
-		return floatStdDev(presentNums(cells))
-	case "mean", "median":
-		return floatAgg(fn, presentNums(cells)), nil
+		return checkedInt(fn, total)
 	}
 	return extreme(fn == "min", present), nil
 }
@@ -1534,10 +1554,7 @@ func aggDecimals(fn string, cells []Cell) (Cell, *EvalError) {
 			}
 			nums = append(nums, f)
 		}
-		if fn == "stddev" {
-			return floatStdDev(nums)
-		}
-		return floatAgg(fn, nums), nil
+		return floatAgg(fn, nums)
 	}
 	return extreme(fn == "min", present), nil
 }
