@@ -73,6 +73,16 @@ const (
 	UnresolvedSource = core.UnresolvedSource
 )
 
+// Schema patch refusal kinds: what a SchemaError from PatchSchema carries.
+const (
+	SchemaDuplicateColumn   = core.SchemaDuplicateColumn
+	SchemaAbsentColumn      = core.SchemaAbsentColumn
+	SchemaTypeDisagrees     = core.SchemaTypeDisagrees
+	SchemaMetadataDisagrees = core.SchemaMetadataDisagrees
+	SchemaAlreadyPresent    = core.SchemaAlreadyPresent
+	SchemaOrderMismatch     = core.SchemaOrderMismatch
+)
+
 // Null is the type-agnostic null cell.
 var Null = core.Null
 

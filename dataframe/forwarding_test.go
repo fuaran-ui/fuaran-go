@@ -46,18 +46,23 @@ func blockWith(t *testing.T, blocks [][]string, name string) []string {
 	return nil
 }
 
-// Every ColumnError and EvalError code is forwarded: a code that is not cannot
-// be named by a consumer that receives it.
+// Every ColumnError and EvalError code and every SchemaError kind is forwarded:
+// one that is not cannot be named by a consumer that receives it.
 func TestEveryErrorCodeIsForwarded(t *testing.T) {
-	internal := constBlocks(t, filepath.Join("..", "internal", "core", "dataframe", "model.go"))
 	forwarded := map[string]bool{}
-	for _, name := range blockWith(t, constBlocks(t, "dataframe.go"), "UnknownColumn") {
-		forwarded[name] = true
+	for _, block := range constBlocks(t, "dataframe.go") {
+		for _, name := range block {
+			forwarded[name] = true
+		}
 	}
-	// Each block is found by one of its codes: the decode codes, then the
-	// evaluation codes.
-	for _, member := range []string{"NotJSON", "UnknownColumn"} {
-		for _, code := range blockWith(t, internal, member) {
+	core := filepath.Join("..", "internal", "core", "dataframe")
+	// Each block is found by one of its codes.
+	for _, block := range []struct{ file, member string }{
+		{"model.go", "NotJSON"},                // the decode codes
+		{"model.go", "UnknownColumn"},          // the evaluation codes
+		{"schema.go", "SchemaDuplicateColumn"}, // the schema patch refusal kinds
+	} {
+		for _, code := range blockWith(t, constBlocks(t, filepath.Join(core, block.file)), block.member) {
 			if !forwarded[code] {
 				t.Errorf("error code %s is not forwarded by the public dataframe package", code)
 			}
