@@ -2,6 +2,7 @@ package dataframe
 
 import (
 	"math"
+	"math/big"
 	"sort"
 	"strconv"
 	"strings"
@@ -301,6 +302,33 @@ func decimalArith(op, x, y string) (Cell, *EvalError) {
 	return Cell{Kind: TypeDecimal, Value: r}, nil
 }
 
+// overflowed is the refusal of an integer result outside the int32 band: v is
+// the exact result, op the operation that reached it.
+func overflowed(op, v string) *EvalError {
+	return evalErr(OverflowError, op+" overflowed int32: "+v)
+}
+
+// checkedInt answers an integer result inside the int32 band and refuses any
+// other by name, never wrapped (Phase 2444).
+func checkedInt(op string, r int64) (Cell, *EvalError) {
+	if r < math.MinInt32 || r > math.MaxInt32 {
+		return Cell{}, overflowed(op, strconv.FormatInt(r, 10))
+	}
+	return CellInt(r), nil
+}
+
+// checkedProduct is checkedInt over x*y. Two int32s multiply within int64, but
+// an int cell may be wider (a sum is not range-checked) and its product wrap back
+// into the band, so the band is tested on the float product: that is exact
+// inside the band and, rounding being monotone, outside it wherever the exact
+// product is. The message carries the exact product.
+func checkedProduct(op string, x, y int64) (Cell, *EvalError) {
+	if r := float64(x) * float64(y); r < math.MinInt32 || r > math.MaxInt32 {
+		return Cell{}, overflowed(op, new(big.Int).Mul(big.NewInt(x), big.NewInt(y)).String())
+	}
+	return CellInt(x * y), nil
+}
+
 func arith(op string, a, b Cell) (Cell, *EvalError) {
 	if isNull(a) || isNull(b) {
 		return Null, nil
@@ -325,17 +353,17 @@ func arith(op string, a, b Cell) (Cell, *EvalError) {
 	switch op {
 	case "add":
 		if bothInt {
-			return CellInt(int64(x) + int64(y)), nil
+			return checkedInt("add", int64(x)+int64(y))
 		}
 		return CellFloat(x + y), nil
 	case "sub":
 		if bothInt {
-			return CellInt(int64(x) - int64(y)), nil
+			return checkedInt("sub", int64(x)-int64(y))
 		}
 		return CellFloat(x - y), nil
 	case "mul":
 		if bothInt {
-			return CellInt(int64(x) * int64(y)), nil
+			return checkedProduct("mul", int64(x), int64(y))
 		}
 		return CellFloat(x * y), nil
 	case "div":
@@ -730,15 +758,6 @@ func powIntFloat(x float64, n int64) Cell {
 	return CellFloat(1.0 / p)
 }
 
-const (
-	minInt32 = -2147483648
-	maxInt32 = 2147483647
-)
-
-func powOverflow(v int64) *EvalError {
-	return evalErr(TypeError, "pow overflowed int32: "+strconv.FormatInt(v, 10))
-}
-
 // powIntExact is an int base under a non-negative int exponent: the same product
 // tree over int64, every product that leaves the int32 band refused by name, a
 // base square that leaves it with exponent bits still to take included (every
@@ -747,33 +766,24 @@ func powIntExact(x, n int64) (Cell, *EvalError) {
 	if n == 0 {
 		return CellInt(1), nil
 	}
-	inBand := func(v int64) bool { return v >= minInt32 && v <= maxInt32 }
-	var acc int64
-	have := false
-	b, k := x, n
+	acc, b, k := int64(1), x, n
 	for {
 		if k%2 == 1 {
-			if have {
-				acc = acc * b
-			} else {
-				acc, have = b, true
+			c, err := checkedProduct("pow", acc, b)
+			if err != nil {
+				return Cell{}, err
 			}
-			if !inBand(acc) {
-				return Cell{}, powOverflow(acc)
-			}
+			acc = c.Value.(int64)
 		}
 		k /= 2
 		if k == 0 {
-			if have {
-				return CellInt(acc), nil
-			}
-			return CellInt(1), nil
+			return CellInt(acc), nil
 		}
-		b2 := b * b
-		if !inBand(b2) {
-			return Cell{}, powOverflow(b2)
+		c, err := checkedProduct("pow", b, b)
+		if err != nil {
+			return Cell{}, err
 		}
-		b = b2
+		b = c.Value.(int64)
 	}
 }
 
@@ -917,10 +927,7 @@ func applyScalar(fn string, args []Cell) (Cell, *EvalError) {
 				}
 				// fuaran-core#623: the magnitude of the least int32 is past the
 				// band, refused by name.
-				if v > maxInt32 {
-					return Cell{}, evalErr(TypeError, "abs overflowed int32: "+strconv.FormatInt(v, 10))
-				}
-				return CellInt(v), nil
+				return checkedInt("abs", v)
 			case TypeFloat:
 				return CellFloat(math.Abs(c.Value.(float64))), nil
 			case TypeDecimal:

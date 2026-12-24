@@ -63,6 +63,7 @@ const (
 	MalformedShape   = core.MalformedShape
 	MissingField     = core.MissingField
 	NotJSON          = core.NotJSON
+	OverflowError    = core.OverflowError
 	TypeError        = core.TypeError
 	TypeMismatch     = core.TypeMismatch
 	UnboundParam     = core.UnboundParam

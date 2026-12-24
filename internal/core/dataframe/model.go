@@ -419,6 +419,8 @@ const (
 	ArityError       = "ARITY_ERROR"
 	UnresolvedSource = "UNRESOLVED_SOURCE"
 	UnboundParam     = "UNBOUND_PARAM"
+	// OverflowError is an integer result outside the int32 band (Phase 2444).
+	OverflowError = "OVERFLOW_ERROR"
 	// UnitMismatch is two units met where the rule requires one (Phase 2208).
 	UnitMismatch = "UNIT_MISMATCH"
 )

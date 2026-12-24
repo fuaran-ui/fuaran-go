@@ -327,3 +327,86 @@ func TestStdDevOfSmallValues(t *testing.T) {
 	means := eval(window, floats)[2].Cells
 	want("rolling mean", []Cell{means[1], means[3]}, 2e-200, 4e-310)
 }
+
+// Phase 2444: an integer result outside the int32 band is an OverflowError naming
+// the operation and the exact result; its in-band neighbours answer as ints, and
+// a null operand and a float beside an int are as they were.
+func TestIntArithmeticStaysInsideInt32(t *testing.T) {
+	expr := func(op string, l, r ColExpr) ColExpr {
+		if op == "pow" || op == "abs" {
+			args := []ColExpr{l, r}
+			if op == "abs" {
+				args = args[:1]
+			}
+			return ApplyFn{Fn: op, Args: args}
+		}
+		return Binary{Op: op, Left: l, Right: r}
+	}
+	// a is a column of the value and a null, b a literal, as a pipeline has them.
+	derive := func(op string, a, b Cell) ([]Cell, *EvalError) {
+		in := Table{
+			Schema:  Schema{{Name: "a", Type: a.Kind}},
+			Columns: []Column{{Name: "a", Type: a.Kind, Cells: []Cell{a, Null}}},
+		}
+		out, err := EvalPipeline([]Transform{Derive{Name: "o", Expr: expr(op, Col{Name: "a"}, Lit{Cell: b})}}, in)
+		if err != nil {
+			return nil, err
+		}
+		if out.Schema[1].Type != out.Columns[1].Cells[0].Kind {
+			t.Errorf("%s: a %s column holds a %s cell", op, out.Schema[1].Type, out.Columns[1].Cells[0].Kind)
+		}
+		return out.Columns[1].Cells, nil
+	}
+
+	for _, c := range []struct {
+		op    string
+		a, b  int64
+		exact string
+	}{
+		{"add", 2147483647, 1, "2147483648"},
+		{"add", -2147483648, -1, "-2147483649"},
+		{"sub", 2147483647, -1, "2147483648"},
+		{"sub", -2147483648, 1, "-2147483649"},
+		{"mul", -2147483648, -1, "2147483648"},
+		{"mul", -65536, 32769, "-2147549184"},
+		{"mul", 2147483647, 2147483647, "4611686014132420609"}, // past 2^53, and odd
+		{"mul", 1 << 32, 1 << 32, "18446744073709551616"},      // 0 in a wrapped int64
+		{"pow", 2, 31, "2147483648"},
+		{"pow", -1291, 3, "-2151685171"},
+		{"pow", 94906267, 2, "9007199515875289"},
+		{"abs", -2147483648, 0, "2147483648"},
+	} {
+		want := EvalError{Code: OverflowError, Detail: c.op + " overflowed int32: " + c.exact}
+		if got, err := derive(c.op, CellInt(c.a), CellInt(c.b)); err == nil || *err != want {
+			t.Errorf("%s(%d, %d) = %v, %v; want %v", c.op, c.a, c.b, got, err, &want)
+		}
+		filter := Filter{Pred: Binary{Op: "gt", Left: expr(c.op, Lit{Cell: CellInt(c.a)}, Lit{Cell: CellInt(c.b)}), Right: Lit{Cell: CellInt(0)}}}
+		if _, err := EvalPipeline([]Transform{filter}, sampleTable()); err == nil || *err != want {
+			t.Errorf("a filter over %s(%d, %d): %v; want %v", c.op, c.a, c.b, err, &want)
+		}
+	}
+
+	for _, c := range []struct {
+		op         string
+		a, b, want Cell
+	}{
+		{"add", CellInt(2147483646), CellInt(1), CellInt(2147483647)},
+		{"add", CellInt(-2147483647), CellInt(-1), CellInt(-2147483648)},
+		{"sub", CellInt(2147483646), CellInt(-1), CellInt(2147483647)},
+		{"sub", CellInt(-2147483647), CellInt(1), CellInt(-2147483648)},
+		{"mul", CellInt(65536), CellInt(32767), CellInt(2147418112)},
+		{"mul", CellInt(65536), CellInt(-32768), CellInt(-2147483648)},
+		{"mul", CellInt(2147483647), CellInt(-1), CellInt(-2147483647)},
+		{"pow", CellInt(-2), CellInt(31), CellInt(-2147483648)},
+		{"pow", CellInt(1290), CellInt(3), CellInt(2146689000)},
+		{"pow", CellInt(-1290), CellInt(3), CellInt(-2146689000)},
+		{"abs", CellInt(-2147483647), Null, CellInt(2147483647)},
+		{"add", CellInt(2147483647), CellFloat(1), CellFloat(2147483648)},
+		{"sub", CellInt(-2147483648), CellFloat(1), CellFloat(-2147483649)},
+		{"mul", CellFloat(65536), CellInt(65536), CellFloat(4294967296)},
+	} {
+		if got, err := derive(c.op, c.a, c.b); err != nil || got[0] != c.want || !isNull(got[1]) {
+			t.Errorf("%s(%v, %v) = %v, %v; want %v and a null", c.op, c.a, c.b, got, err, c.want)
+		}
+	}
+}
