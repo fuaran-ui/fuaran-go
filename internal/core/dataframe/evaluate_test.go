@@ -540,16 +540,14 @@ func sameBits(a, b Cell) bool {
 	return a == b
 }
 
-// Phase 3266: a cast to int, float, date and timestamp answers, or is refused, as
-// the reference's is. A shared error vector says only that a pipeline is refused,
-// so the class and the text are pinned here, with the values the wire has no
-// number for.
-func TestCastsAnswerAsTheReference(t *testing.T) {
+// exprChecks is a test's two checks of an expression over a one-row table: that it
+// is refused, by class and text, and that it answers.
+func exprChecks(t *testing.T) (refused func(name string, e ColExpr, code, detail string), answers func(name string, e ColExpr, want Cell)) {
 	in := Table{
 		Schema:  Schema{{Name: "k", Type: TypeInt}},
 		Columns: []Column{{Name: "k", Type: TypeInt, Cells: []Cell{CellInt(1)}}},
 	}
-	refused := func(name string, e ColExpr, code, detail string) {
+	refused = func(name string, e ColExpr, code, detail string) {
 		t.Helper()
 		// Met where the cell would enter a column, and inside a filter.
 		for _, step := range []Transform{Derive{Name: "o", Expr: e}, Filter{Pred: IsNull{Expr: e}}} {
@@ -559,13 +557,22 @@ func TestCastsAnswerAsTheReference(t *testing.T) {
 			}
 		}
 	}
-	answers := func(name string, e ColExpr, want Cell) {
+	answers = func(name string, e ColExpr, want Cell) {
 		t.Helper()
 		got, err := EvalPipeline([]Transform{Derive{Name: "o", Expr: e}}, in)
 		if err != nil || !sameBits(got.Columns[1].Cells[0], want) {
 			t.Errorf("%s = %v, %v; want %v", name, got, err, want)
 		}
 	}
+	return refused, answers
+}
+
+// Phase 3266: a cast to int, float, date and timestamp answers, or is refused, as
+// the reference's is. A shared error vector says only that a pipeline is refused,
+// so the class and the text are pinned here, with the values the wire has no
+// number for.
+func TestCastsAnswerAsTheReference(t *testing.T) {
+	refused, answers := exprChecks(t)
 	cast := func(ty string, c Cell) (string, ColExpr) {
 		return fmt.Sprintf("cast %.40q to %s", fmt.Sprint(c.Value), ty), Cast{Type: ty, Expr: Lit{Cell: c}}
 	}
@@ -704,5 +711,90 @@ func TestCastsAnswerAsTheReference(t *testing.T) {
 	for _, s := range []string{"1_00-12-25", "\u00a0202-12-25", "202\x00-12-25"} {
 		name, e := part("year", s)
 		refused(name, e, TypeError, "datePart: unparseable component")
+	}
+}
+
+// Phase 3267: dateDiffDays reads the first ten characters of a text and datePart
+// the characters of its part, both counted in UTF-16 units, as the reference does.
+func TestDateTextIsReadAsTheReference(t *testing.T) {
+	refused, answers := exprChecks(t)
+	apply := func(fn string, a, b Cell) (string, ColExpr) {
+		return fmt.Sprintf("%s(%q, %q)", fn, a.Value, b.Value), ApplyFn{Fn: fn, Args: []ColExpr{Lit{Cell: a}, Lit{Cell: b}}}
+	}
+	good := CellStr("2026-12-25")
+
+	for _, c := range []Cell{
+		// Days that do not exist.
+		CellStr("2026-02-31"), CellStr("2026-04-31"), CellStr("2025-02-29"), CellStr("1900-02-29"),
+		CellStr("2026-13-01"), CellStr("2026-00-10"), CellStr("2026-01-00"), CellStr("2026-01-32"),
+		CellStr("2026-02-31T10:20:30Z"), CellDate("2026-02-31"), CellTimestamp("2026-02-31T10:20:30Z"),
+		// A signed or padded part, and other forms that are no date.
+		CellStr("+026-01-01"), CellStr("-026-01-01"), CellStr("2026-+1-01"), CellStr("2026-01-+1"),
+		CellStr(" 026-01-01"), CellStr("2026- 1-01"), CellStr("2026-1 -01"), CellStr("2026-01- 1"),
+		CellStr("2026/01/01"), CellStr("2026-1-1"), CellStr("2026-01-0"), CellStr(""),
+		// A character outside ASCII in the first ten.
+		CellStr("202\u00e9-12-25"), CellStr("2026-12-2\u00e9"), CellStr("2026-12-2\u65e5"),
+		CellStr("2026-12-2\U0001f600"), CellStr("\u00e92026-12-25"), CellStr("2026-12-\u0662\u0665"),
+	} {
+		detail := "dateDiffDays: '" + c.Value.(string) + "' is not YYYY-MM-DD[...]"
+		name, e := apply("dateDiffDays", c, good)
+		refused(name, e, TypeError, detail)
+		name, e = apply("dateDiffDays", good, c)
+		refused(name, e, TypeError, detail)
+	}
+	for _, c := range []struct {
+		from, to Cell
+		want     int64
+	}{
+		{CellStr("1970-01-01"), CellStr("1970-01-02"), 1},
+		{CellStr("1970-01-01"), CellStr("1969-12-31"), -1},
+		{CellStr("1969-12-31"), CellStr("1970-01-01"), 1},
+		{CellStr("2024-02-28"), CellStr("2024-02-29"), 1},
+		{CellStr("2024-02-28"), CellStr("2024-03-01"), 2},
+		{CellStr("1900-02-28"), CellStr("1900-03-01"), 1},
+		{CellStr("0000-02-28"), CellStr("0000-03-01"), 2},
+		{CellStr("0000-01-01"), CellStr("1970-01-01"), 719528},
+		{CellStr("0000-01-01"), CellStr("9999-12-31"), 3652424},
+		{CellDate("2026-12-24"), CellTimestamp("2026-12-25T23:59:59.5Z"), 1},
+		// What follows the first ten characters is not read.
+		{CellStr("2026-12-24\u65e5"), CellStr("2026-12-25 25:61\U0001f600"), 1},
+	} {
+		name, e := apply("dateDiffDays", c.from, c.to)
+		answers(name, e, CellInt(c.want))
+	}
+
+	for _, c := range []struct {
+		part, text string
+		want       int64
+	}{
+		{"year", "0000-01-01", 0}, {"year", "9999-12-31", 9999},
+		{"month", "2024-02-29", 2}, {"day", "2024-02-29", 29}, {"day", "1969-12-31", 31},
+		// Text that names no day, which datePart answers.
+		{"day", "2026-02-31", 31}, {"month", "2026-13-01", 13},
+		// A character counts its UTF-16 units: one below U+10000, two above.
+		{"month", "202\u00e9-12-25", 12}, {"day", "202\u00e9-12-25", 25},
+		{"month", "202\u65e5-12-25", 12}, {"day", "202\u65e5-12-25", 25},
+		{"month", "2026\u65e512\u65e525", 12}, {"day", "2026\u65e512\u65e525", 25},
+		{"month", "\U0001f60026-12-25", 12}, {"day", "\U0001f60026-12-25", 25},
+		{"day", "2026-12-25\U0001f600", 25},
+	} {
+		name, e := apply("datePart", CellStr(c.part), CellStr(c.text))
+		answers(name, e, CellInt(c.want))
+	}
+	for _, c := range []struct{ part, text, detail string }{
+		{"year", "202\u00e9-12-25", "datePart: unparseable component"},
+		{"month", "2026-1\u65e5-25", "datePart: unparseable component"},
+		// The slice cuts a surrogate pair: at its end, and at its start.
+		{"year", "202\U0001f600-12-25", "datePart: unparseable component"},
+		{"day", "2026-12-2\U0001f600", "datePart: unparseable component"},
+		{"day", "2026-12\U0001f60025", "datePart: unparseable component"},
+		{"year", "\U0001f600\U0001f600", "datePart: unparseable component"},
+		// Enough bytes that are fewer units than the part ends at.
+		{"year", "\u65e52", "datePart: too short"},
+		{"month", "2026\u00e91", "datePart: too short"},
+		{"day", "2026-12\u00e92", "datePart: too short"},
+	} {
+		name, e := apply("datePart", CellStr(c.part), CellStr(c.text))
+		refused(name, e, TypeError, c.detail)
 	}
 }

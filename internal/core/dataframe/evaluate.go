@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 
 	canonical "github.com/Fuaran-Core/fuaran-core-go/json"
 )
@@ -476,9 +477,10 @@ func stringPred(op string, a, b Cell) (Cell, *EvalError) {
 	return CellBool(r), nil
 }
 
-// civilDays is days since the civil epoch (1970-01-01 = 0) for the first 10
-// chars (YYYY-MM-DD) of a date-like cell — days-from-civil as pure integer
-// math (dateDiffDays). No host date library: determinism across hosts.
+// civilDays is days since the civil epoch (1970-01-01 = 0) for the first ten
+// characters of a date-like cell, which must be a canonical date
+// (dateDiffDays) — days-from-civil as pure integer math. No host date library:
+// determinism across hosts.
 func civilDays(c Cell) (int64, *EvalError) {
 	var s string
 	switch c.Kind {
@@ -487,22 +489,20 @@ func civilDays(c Cell) (int64, *EvalError) {
 	default:
 		return 0, evalErr(TypeError, "dateDiffDays expects date/timestamp/string operands")
 	}
-	bad := func() (int64, *EvalError) {
+	// Ten characters are ten UTF-16 units; ten bytes are cut here. A canonical date
+	// is ASCII, where the two are the same ten, so any text whose ten bytes are not
+	// its ten characters is refused either way, a cut inside a character included.
+	if len(s) < 10 || !isCanonicalDate(s[:10]) {
 		return 0, evalErr(TypeError, "dateDiffDays: '"+s+"' is not YYYY-MM-DD[...]")
 	}
-	if len(s) < 10 || s[4] != '-' || s[7] != '-' {
-		return bad()
+	part := func(lo, ln int) int64 {
+		v := int64(0)
+		for _, digit := range []byte(s[lo : lo+ln]) {
+			v = v*10 + int64(digit-'0')
+		}
+		return v
 	}
-	part := func(lo, ln int) (int64, bool) {
-		v, err := strconv.ParseInt(s[lo:lo+ln], 10, 64)
-		return v, err == nil
-	}
-	y, ok1 := part(0, 4)
-	m, ok2 := part(5, 2)
-	d, ok3 := part(8, 2)
-	if !ok1 || !ok2 || !ok3 {
-		return bad()
-	}
+	y, m, d := part(0, 4), part(5, 2), part(8, 2)
 	if m <= 2 {
 		y--
 	}
@@ -1077,8 +1077,10 @@ func applyScalar(fn string, args []Cell) (Cell, *EvalError) {
 				return Cell{}, evalErr(TypeError, "datePart: unknown part '"+part.Value.(string)+"'")
 			}
 			lo, ln := span[0], span[1]
-			if len(ds) >= lo+ln {
-				if i, ok := textToInt(ds[lo : lo+ln]); ok {
+			// The part stands at a count of UTF-16 units. Half a surrogate pair
+			// decodes to U+FFFD, which is no digit.
+			if units := utf16.Encode([]rune(ds)); len(units) >= lo+ln {
+				if i, ok := textToInt(string(utf16.Decode(units[lo : lo+ln]))); ok {
 					return CellInt(i), nil
 				}
 				return Cell{}, evalErr(TypeError, "datePart: unparseable component")
