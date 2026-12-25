@@ -177,7 +177,7 @@ func instantFractionDigits(s string) int {
 		}
 		return -1
 	}
-	if len(s) > 30 || s[19] != '.' || s[len(s)-1] != 'Z' || s[len(s)-2] == '0' {
+	if len(s) < 22 || len(s) > 30 || s[19] != '.' || s[len(s)-1] != 'Z' || s[len(s)-2] == '0' {
 		return -1
 	}
 	if num(20, len(s)-21) < 0 {

@@ -1,6 +1,7 @@
 package dataframe
 
 import (
+	"errors"
 	"math"
 	"math/big"
 	"sort"
@@ -517,6 +518,63 @@ func civilDays(c Cell) (int64, *EvalError) {
 	return era*146097 + doe - 719468, nil
 }
 
+// asciiSpaces is the white space a number may stand in: a space, or U+0009 to
+// U+000D.
+const asciiSpaces = " \t\n\v\f\r"
+
+// textToInt is the int32 a text holds: an optional sign and ASCII digits, white
+// space allowed around them. The one integer reading of text: a cast to int and
+// datePart both call it.
+func textToInt(s string) (int64, bool) {
+	i, err := strconv.ParseInt(strings.Trim(s, asciiSpaces), 10, 32)
+	return i, err == nil
+}
+
+// textToFloat is the float a text holds, white space allowed around it: a decimal
+// number, an infinity past the range and a signed zero below it, or NaN / Infinity
+// in any case, with an optional sign. The form is checked before strconv is asked
+// for the value, because ParseFloat also reads a hexadecimal float and "inf".
+func textToFloat(s string) (float64, bool) {
+	t := strings.Trim(s, asciiSpaces)
+	if strings.Trim(t, "0123456789+-.eE") == "" {
+		f, err := strconv.ParseFloat(t, 64)
+		return f, err == nil || errors.Is(err, strconv.ErrRange)
+	}
+	word, sign := t, 1
+	if t[0] == '+' || t[0] == '-' {
+		word = t[1:]
+		if t[0] == '-' {
+			sign = -1
+		}
+	}
+	switch {
+	case strings.EqualFold(word, "nan"):
+		return math.NaN(), true
+	case strings.EqualFold(word, "infinity"):
+		return math.Inf(sign), true
+	}
+	return 0, false
+}
+
+// floatToInt truncates a finite float inside the int32 band toward zero; any
+// other is refused by name. The bound is on the float itself, before it is
+// truncated.
+func floatToInt(f float64) (Cell, *EvalError) {
+	if !isFinite(f) {
+		return Cell{}, evalErr(TypeError, "cannot cast a non-finite float to int")
+	}
+	if f < math.MinInt32 || f > math.MaxInt32 {
+		return Cell{}, evalErr(OverflowError, "float→int cast out of int32 range: "+canonical.FormatFiniteDouble(f))
+	}
+	return CellInt(int64(f)), nil
+}
+
+// isCanonicalDate is whether s is exactly YYYY-MM-DD and names a day that exists,
+// by the codec's own check of an instant.
+func isCanonicalDate(s string) bool {
+	return len(s) == 10 && instantFractionDigits(s+"T00:00:00Z") == 0
+}
+
 func castCell(ty string, c Cell) (Cell, *EvalError) {
 	if isNull(c) {
 		return Null, nil
@@ -537,7 +595,7 @@ func castCell(ty string, c Cell) (Cell, *EvalError) {
 			return Cell{}, evalErr(TypeError, "cannot cast decimal '"+c.Value.(string)+"' to float: outside the float range")
 		}
 		if c.Kind == TypeString {
-			if f, err := strconv.ParseFloat(c.Value.(string), 64); err == nil {
+			if f, ok := textToFloat(c.Value.(string)); ok {
 				return CellFloat(f), nil
 			}
 			return Cell{}, evalErr(TypeError, "cannot cast '"+c.Value.(string)+"' to float")
@@ -548,20 +606,20 @@ func castCell(ty string, c Cell) (Cell, *EvalError) {
 		case TypeInt:
 			return c, nil
 		case TypeFloat:
-			return CellInt(int64(c.Value.(float64))), nil
+			return floatToInt(c.Value.(float64))
 		case TypeDecimal:
-			// Truncated toward zero, as a float is; outside int32 a named refusal.
+			// Truncated toward zero, as a float is; outside int32 a named overflow.
 			if v, ok := decimalTruncateToInt64(c.Value.(string)); ok && v >= math.MinInt32 && v <= math.MaxInt32 {
 				return CellInt(v), nil
 			}
-			return Cell{}, evalErr(TypeError, "decimal→int cast out of int32 range: "+c.Value.(string))
+			return Cell{}, evalErr(OverflowError, "decimal→int cast out of int32 range: "+c.Value.(string))
 		case TypeBool:
 			if c.Value.(bool) {
 				return CellInt(1), nil
 			}
 			return CellInt(0), nil
 		case TypeString:
-			if i, err := strconv.ParseInt(c.Value.(string), 10, 64); err == nil {
+			if i, ok := textToInt(c.Value.(string)); ok {
 				return CellInt(i), nil
 			}
 			return Cell{}, evalErr(TypeError, "cannot cast '"+c.Value.(string)+"' to int")
@@ -576,11 +634,23 @@ func castCell(ty string, c Cell) (Cell, *EvalError) {
 		}
 		return Cell{}, evalErr(TypeError, "cannot cast to bool")
 	case TypeDate:
-		if c.Kind == TypeDate {
+		switch c.Kind {
+		case TypeDate:
 			return c, nil
-		}
-		if c.Kind == TypeString {
-			return CellDate(c.Value.(string)), nil
+		case TypeString:
+			s := c.Value.(string)
+			if isCanonicalDate(s) {
+				return CellDate(s), nil
+			}
+			return Cell{}, evalErr(TypeError, "cannot cast '"+s+"' to date: not a canonical YYYY-MM-DD")
+		case TypeTimestamp:
+			// A canonical instant is UTC, so its first ten characters are its day,
+			// before 1970 as after.
+			s := c.Value.(string)
+			if instantFractionDigits(s) >= 0 {
+				return CellDate(s[:10]), nil
+			}
+			return Cell{}, evalErr(TypeError, "cannot cast '"+s+"' to date: not a canonical instant")
 		}
 		return Cell{}, evalErr(TypeError, "cannot cast to date")
 	case TypeTimestamp, TypeTimestampMs, TypeTimestampUs, TypeTimestampNs:
@@ -590,7 +660,11 @@ func castCell(ty string, c Cell) (Cell, *EvalError) {
 			return c, nil
 		}
 		if c.Kind == TypeString {
-			return CellTimestamp(c.Value.(string)), nil
+			s := c.Value.(string)
+			if n := instantFractionDigits(s); n >= 0 && n <= TimestampUnitDigits[ty] {
+				return CellTimestamp(s), nil
+			}
+			return Cell{}, evalErr(TypeError, "cannot cast '"+s+"' to timestamp: not a canonical instant of its unit")
 		}
 		return Cell{}, evalErr(TypeError, "cannot cast to "+ty)
 	case TypeDecimal:
@@ -1004,7 +1078,7 @@ func applyScalar(fn string, args []Cell) (Cell, *EvalError) {
 			}
 			lo, ln := span[0], span[1]
 			if len(ds) >= lo+ln {
-				if i, err := strconv.ParseInt(ds[lo:lo+ln], 10, 64); err == nil {
+				if i, ok := textToInt(ds[lo : lo+ln]); ok {
 					return CellInt(i), nil
 				}
 				return Cell{}, evalErr(TypeError, "datePart: unparseable component")
@@ -1550,7 +1624,7 @@ func aggDecimals(fn string, cells []Cell) (Cell, *EvalError) {
 		for _, c := range present {
 			f, ok := DecimalToFloat(c.Value.(string))
 			if !ok {
-				return Cell{}, evalErr(AggError, "the decimal "+c.Value.(string)+" is past the float range, and "+fn+" is a float")
+				return Cell{}, evalErr(OverflowError, "the decimal "+c.Value.(string)+" is past the float range, and "+fn+" is a float")
 			}
 			nums = append(nums, f)
 		}

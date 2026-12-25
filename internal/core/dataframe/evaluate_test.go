@@ -1,6 +1,7 @@
 package dataframe
 
 import (
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -467,11 +468,18 @@ func TestAggregatesPastTheirRange(t *testing.T) {
 	}
 	large := Cell{Kind: TypeDecimal, Value: "17" + strings.Repeat("0", 307)}
 
+	// A decimal no float holds.
+	past := "1" + strings.Repeat("0", 400)
+	pastCells := []Cell{large, {Kind: TypeDecimal, Value: past}}
+
 	for _, c := range []struct {
 		fn, ty string
 		cells  []Cell
 		detail string
 	}{
+		{"mean", TypeDecimal, pastCells, "the decimal " + past + " is past the float range, and mean is a float"},
+		{"median", TypeDecimal, pastCells, "the decimal " + past + " is past the float range, and median is a float"},
+		{"stddev", TypeDecimal, pastCells, "the decimal " + past + " is past the float range, and stddev is a float"},
 		{"sum", TypeFloat, floats(1.7e308, 1.7e308), "sum overflowed the float range"},
 		{"sum", TypeFloat, floats(-1.7e308, -1.7e308), "sum overflowed the float range"},
 		// A float total has no second form: one that left the range on the way is refused.
@@ -530,4 +538,171 @@ func sameBits(a, b Cell) bool {
 		return math.Float64bits(x) == math.Float64bits(y) || (math.IsNaN(x) && math.IsNaN(y))
 	}
 	return a == b
+}
+
+// Phase 3266: a cast to int, float, date and timestamp answers, or is refused, as
+// the reference's is. A shared error vector says only that a pipeline is refused,
+// so the class and the text are pinned here, with the values the wire has no
+// number for.
+func TestCastsAnswerAsTheReference(t *testing.T) {
+	in := Table{
+		Schema:  Schema{{Name: "k", Type: TypeInt}},
+		Columns: []Column{{Name: "k", Type: TypeInt, Cells: []Cell{CellInt(1)}}},
+	}
+	refused := func(name string, e ColExpr, code, detail string) {
+		t.Helper()
+		// Met where the cell would enter a column, and inside a filter.
+		for _, step := range []Transform{Derive{Name: "o", Expr: e}, Filter{Pred: IsNull{Expr: e}}} {
+			want := EvalError{Code: code, Detail: detail}
+			if got, err := EvalPipeline([]Transform{step}, in); err == nil || *err != want {
+				t.Errorf("%s = %v, %v; want %v", name, got, err, &want)
+			}
+		}
+	}
+	answers := func(name string, e ColExpr, want Cell) {
+		t.Helper()
+		got, err := EvalPipeline([]Transform{Derive{Name: "o", Expr: e}}, in)
+		if err != nil || !sameBits(got.Columns[1].Cells[0], want) {
+			t.Errorf("%s = %v, %v; want %v", name, got, err, want)
+		}
+	}
+	cast := func(ty string, c Cell) (string, ColExpr) {
+		return fmt.Sprintf("cast %.40q to %s", fmt.Sprint(c.Value), ty), Cast{Type: ty, Expr: Lit{Cell: c}}
+	}
+	zeros, nines := strings.Repeat("0", 5000), strings.Repeat("9", 5000)
+
+	for _, c := range []struct {
+		ty           string
+		cell         Cell
+		code, detail string
+	}{
+		{TypeInt, CellFloat(math.NaN()), TypeError, "cannot cast a non-finite float to int"},
+		{TypeInt, CellFloat(math.Inf(1)), TypeError, "cannot cast a non-finite float to int"},
+		{TypeInt, CellFloat(math.Inf(-1)), TypeError, "cannot cast a non-finite float to int"},
+		{TypeInt, CellFloat(2147483648.0), OverflowError, "float→int cast out of int32 range: 2147483648"},
+		// The bound is on the float, before it is truncated.
+		{TypeInt, CellFloat(2147483647.5), OverflowError, "float→int cast out of int32 range: 2147483647.5"},
+		{TypeInt, CellFloat(-2147483648.5), OverflowError, "float→int cast out of int32 range: -2147483648.5"},
+		{TypeInt, Cell{Kind: TypeDecimal, Value: "2147483648"}, OverflowError, "decimal→int cast out of int32 range: 2147483648"},
+		{TypeInt, Cell{Kind: TypeDecimal, Value: "-2147483649"}, OverflowError, "decimal→int cast out of int32 range: -2147483649"},
+		{TypeDate, CellTimestamp("2026-12-25"), TypeError, "cannot cast '2026-12-25' to date: not a canonical instant"},
+		// Below here is a cast the phase does not name, which is refused as it was.
+		{TypeInt, CellDate("2026-12-25"), TypeError, "cannot cast to int"},
+		{TypeFloat, CellBool(true), TypeError, "cannot cast to float"},
+		{TypeFloat, Cell{Kind: TypeDecimal, Value: "1" + zeros[:400]}, TypeError, "cannot cast decimal '1" + zeros[:400] + "' to float: outside the float range"},
+		{TypeBool, CellStr("true"), TypeError, "cannot cast to bool"},
+		{TypeDate, CellInt(1), TypeError, "cannot cast to date"},
+		{TypeTimestamp, CellDate("2026-12-25"), TypeError, "cannot cast to timestamp"},
+		{TypeTimestampMs, CellInt(1), TypeError, "cannot cast to timestamp_ms"},
+		{TypeDecimal, CellStr("1e3x"), TypeError, "cannot cast '1e3x' to decimal"},
+		{TypeDecimal, CellFloat(math.Inf(1)), TypeError, "cannot cast a non-finite float to decimal"},
+	} {
+		name, e := cast(c.ty, c.cell)
+		refused(name, e, c.code, c.detail)
+	}
+
+	text := func(ty, suffix string, texts ...string) {
+		t.Helper()
+		for _, s := range texts {
+			name, e := cast(ty, CellStr(s))
+			refused(name, e, TypeError, "cannot cast '"+s+"' to "+suffix)
+		}
+	}
+	text(TypeInt, "int",
+		"", "+", "5.0", "1e3", "1_000", "0x10", "5 5", "--5", "5\x00", "2147483648",
+		"-2147483649", "\u00a05", "\u20035", "\u00855", "\ufeff5", "\u0665", nines, zeros+"x",
+	)
+	text(TypeFloat, "float",
+		"", ".", "1e", "+-5", "1_000", "0x10", "0x1p4", "inf", "-Inf", "5\x00", "NaN\x00",
+		"- NaN", "\u00a05", "\u20035", "\u00855", "\ufeff5", "\u0665", "\u0130nfinity",
+		"\u0131nfinity", "\u2003NaN", nines+"x",
+	)
+	text(TypeDate, "date: not a canonical YYYY-MM-DD",
+		"", "2026-1-1", "2023-02-29", "2026-13-01", "2026-12-25T00:00:00Z", " 2026-12-25",
+		"10000-01-01", "2026-12-2\u0665", "25/12/2026",
+	)
+	const ofUnit = "timestamp: not a canonical instant of its unit"
+	text(TypeTimestamp, ofUnit,
+		"2026-12-25", "2026-12-25T24:00:00Z", "2026-12-25T10:20:60Z",
+		"2026-12-25T10:20:30+00:00", "2023-02-29T00:00:00Z", "2026-12-25T10:20:30.5Z",
+	)
+	text(TypeTimestampMs, ofUnit,
+		"2026-12-25T10:20:30.50Z", "2026-12-25T10:20:30.Z", "2026-12-25T10:20:30.1234Z",
+	)
+	text(TypeTimestampUs, ofUnit,
+		"2026-12-25T10:20:30.1234567Z",
+	)
+	text(TypeTimestampNs, ofUnit,
+		"2026-12-25T10:20:30.1234567891Z",
+	)
+
+	for _, c := range []struct {
+		ty         string
+		cell, want Cell
+	}{
+		{TypeInt, CellFloat(2147483647.0), CellInt(2147483647)},
+		{TypeInt, CellFloat(-2147483648.0), CellInt(-2147483648)},
+		{TypeInt, CellFloat(-2.9), CellInt(-2)},
+		{TypeInt, CellFloat(-0.5), CellInt(0)},
+		// A decimal is truncated first, so its bound is on the integer.
+		{TypeInt, Cell{Kind: TypeDecimal, Value: "2147483647.5"}, CellInt(2147483647)},
+		{TypeInt, Cell{Kind: TypeDecimal, Value: "-2147483648.9"}, CellInt(-2147483648)},
+		{TypeInt, CellStr(" \t\n\x0b\x0c\r+5 \t\n\x0b\x0c\r"), CellInt(5)},
+		{TypeInt, CellStr("-2147483648"), CellInt(-2147483648)},
+		{TypeInt, CellStr("-0"), CellInt(0)},
+		{TypeInt, CellStr(zeros + "7"), CellInt(7)},
+		{TypeFloat, CellStr(" \t\n\x0b\x0c\r-.5e1 \t\n\x0b\x0c\r"), CellFloat(-5.0)},
+		{TypeFloat, CellStr("5."), CellFloat(5.0)},
+		{TypeFloat, CellStr("1e999"), CellFloat(math.Inf(1))},
+		{TypeFloat, CellStr("-1e999"), CellFloat(math.Inf(-1))},
+		{TypeFloat, CellStr(nines), CellFloat(math.Inf(1))},
+		{TypeFloat, CellStr("1e-999"), CellFloat(0.0)},
+		{TypeFloat, CellStr("-1e-999"), CellFloat(math.Copysign(0, -1))},
+		{TypeFloat, CellStr(zeros + "7"), CellFloat(7.0)},
+		{TypeFloat, CellStr("nAn"), CellFloat(math.NaN())},
+		{TypeFloat, CellStr("-NaN"), CellFloat(math.NaN())},
+		{TypeFloat, CellStr(" Infinity "), CellFloat(math.Inf(1))},
+		{TypeFloat, CellStr("+INFINITY"), CellFloat(math.Inf(1))},
+		{TypeFloat, CellStr("-infinity"), CellFloat(math.Inf(-1))},
+		{TypeDate, CellStr("0000-02-29"), CellDate("0000-02-29")},
+		{TypeDate, CellStr("9999-12-31"), CellDate("9999-12-31")},
+		{TypeDate, CellTimestamp("2026-12-25T23:59:59.999999999Z"), CellDate("2026-12-25")},
+		{TypeDate, CellTimestamp("1969-12-31T23:59:59.5Z"), CellDate("1969-12-31")},
+		{TypeTimestamp, CellStr("2026-12-25T10:20:30Z"), CellTimestamp("2026-12-25T10:20:30Z")},
+		{TypeTimestampMs, CellStr("2026-12-25T10:20:30Z"), CellTimestamp("2026-12-25T10:20:30Z")},
+		{TypeTimestampMs, CellStr("2026-12-25T10:20:30.123Z"), CellTimestamp("2026-12-25T10:20:30.123Z")},
+		{TypeTimestampUs, CellStr("2026-12-25T10:20:30.123456Z"), CellTimestamp("2026-12-25T10:20:30.123456Z")},
+		{TypeTimestampNs, CellStr("2026-12-25T10:20:30.123456789Z"), CellTimestamp("2026-12-25T10:20:30.123456789Z")},
+		// Below here is a cast the phase does not name, which answers as it did.
+		{TypeInt, CellInt(-3), CellInt(-3)},
+		{TypeInt, CellBool(true), CellInt(1)},
+		{TypeFloat, CellInt(3), CellFloat(3.0)},
+		{TypeFloat, CellFloat(math.NaN()), CellFloat(math.NaN())},
+		{TypeFloat, Cell{Kind: TypeDecimal, Value: "0.1"}, CellFloat(0.1)},
+		{TypeBool, CellInt(2), CellBool(true)},
+		{TypeDate, CellDate("2026-12-25"), CellDate("2026-12-25")},
+		{TypeTimestamp, CellTimestamp("2026-12-25T10:20:30Z"), CellTimestamp("2026-12-25T10:20:30Z")},
+		{TypeString, CellFloat(0.5), CellStr("0.5")},
+		{TypeString, CellTimestamp("2026-12-25T10:20:30Z"), CellStr("2026-12-25T10:20:30Z")},
+		{TypeDecimal, CellStr("12.50"), Cell{Kind: TypeDecimal, Value: "12.5"}},
+		{TypeDecimal, CellFloat(0.1), Cell{Kind: TypeDecimal, Value: "0.1"}},
+		{TypeInt, Null, Null},
+	} {
+		name, e := cast(c.ty, c.cell)
+		answers(name, e, c.want)
+	}
+
+	// datePart reads a slice as a cast to int reads a text.
+	part := func(part, s string) (string, ColExpr) {
+		return fmt.Sprintf("%s of %q", part, s),
+			ApplyFn{Fn: "datePart", Args: []ColExpr{Lit{Cell: CellStr(part)}, Lit{Cell: CellStr(s)}}}
+	}
+	for s, want := range map[string]int64{" 202-12-25": 202, "2026-12-25": 2026} {
+		name, e := part("year", s)
+		answers(name, e, CellInt(want))
+	}
+	for _, s := range []string{"1_00-12-25", "\u00a0202-12-25", "202\x00-12-25"} {
+		name, e := part("year", s)
+		refused(name, e, TypeError, "datePart: unparseable component")
+	}
 }
