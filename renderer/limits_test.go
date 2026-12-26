@@ -3,8 +3,11 @@ package renderer
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -163,24 +166,92 @@ func TestShapeGroupRenderCapsAtMaxNodeDepth(t *testing.T) {
 	}
 }
 
+const (
+	// growthFactor is how many times larger the full source is than the small
+	// one. Both legs of a comparison render the same number of bytes in total,
+	// so linear work gives a ratio near 1, quadratic work a ratio near
+	// growthFactor, and cubic work a ratio near its square.
+	growthFactor = 8
+
+	// linearLimit sits between linear (1) and quadratic (8).
+	linearLimit = 4.0
+
+	// cappedNestingLimit sits between quadratic (8) and cubic (64). It is for
+	// the short nesting vectors, where each level of nesting may rescan what it
+	// contains: depth times length is legitimate there, because the parser's
+	// depth cap bounds it.
+	cappedNestingLimit = 24.0
+)
+
+// checkRenderGrowth fails when rendering full costs more than limit times as
+// much as rendering small growthFactor times over.
+//
+// The cost is wall time, because a quadratic scan shows in neither allocations
+// nor output size. It is only ever compared with other wall time taken moments
+// before on the same machine, never with a fixed number of seconds. The legs
+// are interleaved and each keeps its best round, so a pause has to hit every
+// round of one leg and spare the other to matter. The garbage collector is held
+// off while a leg runs: only the full source builds a large live heap, so on a
+// busy machine waiting for the collector's own threads would fall on that leg
+// alone. A ratio over the limit is measured for more rounds before it is
+// believed; a real blow-up stays there.
+func checkRenderGrowth(t *testing.T, small, full string, limit float64) {
+	t.Helper()
+	const (
+		minRounds    = 5
+		giveUpRounds = 12
+		// A failure needs both: cheap legs get more rounds until the time is spent.
+		giveUpAfter = 10 * time.Second
+		// Well above the clock's granularity, so that rounding cannot decide.
+		minLeg = 10 * time.Millisecond
+	)
+	batch := func(source string, times int) time.Duration {
+		runtime.GC()
+		start := time.Now()
+		for range times {
+			MarkdownToHTML(source)
+		}
+		return time.Since(start)
+	}
+
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+
+	const unmeasured = time.Duration(math.MaxInt64)
+	repeats, bestSmall, bestFull, ratio := 1, unmeasured, unmeasured, 0.0
+	searchStart := time.Now()
+	round := 1
+	for ; round <= giveUpRounds || time.Since(searchStart) < giveUpAfter; round++ {
+		bestSmall = min(bestSmall, batch(small, repeats*growthFactor))
+		if bestSmall < minLeg {
+			// Too short to time: start again with twice the work. This is judged
+			// on the best round, not on a trial run, because a pause makes a
+			// trial look long enough when it is not.
+			repeats, bestSmall, bestFull, round = repeats*2, unmeasured, unmeasured, 0
+			continue
+		}
+		bestFull = min(bestFull, batch(full, repeats))
+		ratio = float64(bestFull) / float64(bestSmall)
+		if round >= minRounds && ratio <= limit {
+			return
+		}
+	}
+	t.Fatalf("render cost grows too fast: %d bytes cost %.1f times as much as %d renders of %d bytes, limit %.0f (best of %d: %v against %v)",
+		len(full), ratio, growthFactor, len(small), limit, round-1, bestFull/time.Duration(repeats), bestSmall/time.Duration(repeats))
+}
+
+func deepEmphasis(pairs int) string {
+	return strings.Repeat("*x ", pairs) + "core" + strings.Repeat(" y*", pairs)
+}
+
 func TestMarkdownDeepNestingIterativeRenderAndLinearTime(t *testing.T) {
 	// 15,000 nested * * pairs must neither stack-overflow renderInlines/plainText nor go quadratic.
-	var md strings.Builder
-	for range 15000 {
-		md.WriteString("*x ")
-	}
-	md.WriteString("core")
-	for range 15000 {
-		md.WriteString(" y*")
-	}
-	start := time.Now()
-	html := MarkdownToHTML(md.String())
-	if elapsed := time.Since(start); elapsed > 2*time.Second {
-		t.Fatalf("deep emphasis took %v", elapsed)
-	}
+	const pairs = 15000
+	md := deepEmphasis(pairs)
+	html := MarkdownToHTML(md)
 	if !strings.Contains(html, "core") {
 		t.Fatalf("lost content in deep emphasis render")
 	}
+	checkRenderGrowth(t, deepEmphasis(pairs/growthFactor), md, linearLimit)
 
 	// Verify iterative plainText on 15,000 nested inline nodes directly.
 	cur := []inline{{kind: "text", text: "deep"}}
@@ -244,14 +315,20 @@ func TestLimitsCorpusManifestVectors(t *testing.T) {
 			}
 			for _, c := range mdVecs.Cases {
 				t.Run("markdown/"+c.ID, func(t *testing.T) {
-					start := time.Now()
 					html := MarkdownToHTML(c.Source)
-					if elapsed := time.Since(start); elapsed > 2*time.Second {
-						t.Fatalf("markdown case %s took %v (>2s)", c.ID, elapsed)
-					}
 					if c.MustContain != "" && !strings.Contains(html, c.MustContain) {
 						t.Fatalf("markdown case %s missing %q", c.ID, c.MustContain)
 					}
+					// The source is a fixed text, so its smaller self is its two
+					// ends joined: that keeps the repeated unit of a flat vector,
+					// and the openers and closers of a nested one.
+					end := len(c.Source) / (2 * growthFactor)
+					small := c.Source[:end] + c.Source[len(c.Source)-end:]
+					limit := linearLimit
+					if len(c.Source) < 10000 {
+						limit = cappedNestingLimit
+					}
+					checkRenderGrowth(t, small, c.Source, limit)
 				})
 			}
 			continue
