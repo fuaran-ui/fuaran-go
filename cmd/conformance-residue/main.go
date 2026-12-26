@@ -7,6 +7,9 @@
 //   - a failure that is not on the list is a regression;
 //   - a listed entry that now passes is a stale cap.
 //
+// A regression is reported with the failing test's own output, bounded, so the
+// log of a red gate says why it is red.
+//
 // The second direction is the reason this exists. It replaces a `go test -skip`
 // quarantine, and a skip pattern is structurally incapable of telling you it has
 // stopped matching anything: the patterns this replaced named three fixtures the
@@ -26,9 +29,11 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -62,28 +67,75 @@ func loadResidue(path string) (map[string]bool, error) {
 
 // testEvent is the subset of `go test -json` output this gate reads.
 type testEvent struct {
-	Action string `json:"Action"`
-	Test   string `json:"Test"`
+	Action  string `json:"Action"`
+	Package string `json:"Package"`
+	Test    string `json:"Test"`
+	Output  string `json:"Output"`
 }
 
-// runSuite runs the whole suite and returns the set of failing test names.
-//
-// It reports an error only when the harness itself could not run (a build
-// failure, a missing toolchain). A non-zero exit from `go test` because tests
-// FAILED is the ordinary case here and is not an error — the failures are the
-// answer.
-func runSuite(extraArgs ...string) (map[string]bool, error) {
-	args := append([]string{"test", "-count=1", "-json", "./..."}, extraArgs...)
-	cmd := exec.Command("go", args...)
-	out, err := cmd.Output()
-	if err != nil {
-		if _, ok := err.(*exec.ExitError); !ok {
-			return nil, fmt.Errorf("could not run `go %s`: %w", strings.Join(args, " "), err)
+// suiteResult is what one run of the suite said: which tests failed, and what
+// each of them printed. The verdict is taken from `failed` alone; `output` only
+// explains it.
+type suiteResult struct {
+	failed map[string]bool
+	// output holds one block per failing package for each failing test name,
+	// because two packages may each have a test of the same name.
+	output map[string][]failureOutput
+}
+
+type failureOutput struct {
+	pkg, text string
+}
+
+// A failing test's output is bounded so that one noisy failure cannot bury the
+// rest of the report. Both ends are kept: an assertion message is usually last,
+// but a panic or a timeout states its reason first, above a long stack dump.
+const (
+	outputHeadLines = 20
+	outputTailLines = 80
+	outputLineBytes = 2000
+)
+
+// boundOutput splits text into at most outputHeadLines + outputTailLines lines,
+// plus one line saying how many were left out, and shortens an overlong line.
+func boundOutput(text string) []string {
+	text = strings.TrimRight(text, "\r\n")
+	if text == "" {
+		return []string{"(the test printed no output)"}
+	}
+	lines := strings.Split(text, "\n")
+	if omitted := len(lines) - outputHeadLines - outputTailLines; omitted > 0 {
+		kept := append([]string{}, lines[:outputHeadLines]...)
+		kept = append(kept, fmt.Sprintf("... (%d line(s) omitted) ...", omitted))
+		lines = append(kept, lines[len(lines)-outputTailLines:]...)
+	}
+	for i, line := range lines {
+		line = strings.TrimRight(line, "\r")
+		if over := len(line) - outputLineBytes; over > 0 {
+			line = fmt.Sprintf("%s... (%d byte(s) omitted)", strings.ToValidUTF8(line[:outputLineBytes], ""), over)
+		}
+		lines[i] = line
+	}
+	return lines
+}
+
+// writeRegression names one regression and prints what the test itself said.
+func writeRegression(w io.Writer, name string, blocks []failureOutput) {
+	fmt.Fprintf(w, "  %s\n", name)
+	for _, b := range blocks {
+		fmt.Fprintf(w, "    --- output (%s):\n", b.pkg)
+		for _, line := range boundOutput(b.text) {
+			fmt.Fprintf(w, "    | %s\n", line)
 		}
 	}
+}
 
-	failed := map[string]bool{}
-	dec := json.NewDecoder(strings.NewReader(string(out)))
+// readEvents reads a `go test -json` stream.
+func readEvents(r io.Reader) (suiteResult, error) {
+	type key struct{ pkg, test string }
+	res := suiteResult{failed: map[string]bool{}, output: map[string][]failureOutput{}}
+	pending := map[key]*strings.Builder{}
+	dec := json.NewDecoder(r)
 	for dec.More() {
 		var ev testEvent
 		if err := dec.Decode(&ev); err != nil {
@@ -91,16 +143,53 @@ func runSuite(extraArgs ...string) (map[string]bool, error) {
 			// an Output event, so a decode error here means the stream is not
 			// what this gate expects — say so rather than silently reporting no
 			// failures, which would be a green gate over an unread run.
-			return nil, fmt.Errorf("could not read `go test -json` output: %w", err)
+			return suiteResult{}, fmt.Errorf("could not read `go test -json` output: %w", err)
 		}
-		if ev.Action == "fail" && ev.Test != "" {
-			failed[ev.Test] = true
+		if ev.Test == "" {
+			continue
+		}
+		k := key{ev.Package, ev.Test}
+		switch ev.Action {
+		case "output":
+			if pending[k] == nil {
+				pending[k] = &strings.Builder{}
+			}
+			pending[k].WriteString(ev.Output)
+		case "fail":
+			res.failed[ev.Test] = true
+			text := ""
+			if sb := pending[k]; sb != nil {
+				text = sb.String()
+			}
+			res.output[ev.Test] = append(res.output[ev.Test], failureOutput{pkg: ev.Package, text: text})
+			delete(pending, k)
+		case "pass", "skip":
+			delete(pending, k)
 		}
 	}
+	return res, nil
+}
+
+// runSuite runs the whole suite and returns the failing tests and their output.
+//
+// It reports an error only when the harness itself could not run (a build
+// failure, a missing toolchain). A non-zero exit from `go test` because tests
+// FAILED is the ordinary case here and is not an error — the failures are the
+// answer.
+func runSuite(extraArgs ...string) (suiteResult, error) {
+	args := append([]string{"test", "-count=1", "-json", "./..."}, extraArgs...)
+	cmd := exec.Command("go", args...)
+	out, err := cmd.Output()
+	if err != nil {
+		if _, ok := err.(*exec.ExitError); !ok {
+			return suiteResult{}, fmt.Errorf("could not run `go %s`: %w", strings.Join(args, " "), err)
+		}
+	}
+
 	if len(out) == 0 {
-		return nil, fmt.Errorf("`go test -json` produced no output at all — the suite did not run")
+		return suiteResult{}, fmt.Errorf("`go test -json` produced no output at all — the suite did not run")
 	}
-	return failed, nil
+	return readEvents(bytes.NewReader(out))
 }
 
 // leaves keeps only the most specific failing names: a parent whose child also
@@ -152,12 +241,12 @@ func main() {
 	}
 
 	fmt.Printf("conformance-residue: running the whole suite (no exclusions), %d entry(ies) on the residue list.\n", len(residue))
-	failed, err := runSuite()
+	result, err := runSuite()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "conformance-residue: %v\n", err)
 		os.Exit(1)
 	}
-	failing := leaves(failed)
+	failing := leaves(result.failed)
 
 	if *selfTest {
 		// THE GO-RED PROOF. Two perturbations of the comparison, run against the
@@ -223,7 +312,7 @@ func main() {
 	if len(regressions) > 0 {
 		fmt.Fprintf(os.Stderr, "\nREGRESSION — %d test(s) failed that %s does not name:\n", len(regressions), residuePath)
 		for _, name := range regressions {
-			fmt.Fprintf(os.Stderr, "  %s\n", name)
+			writeRegression(os.Stderr, name, result.output[name])
 		}
 		fmt.Fprintf(os.Stderr, "Fix it, or revert. Adding it to the residue list to go green retires the\ncoverage, which is exactly what the list this replaced was doing.\n")
 	}
