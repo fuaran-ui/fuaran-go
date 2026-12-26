@@ -15,7 +15,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"unicode/utf16"
 
 	canonical "github.com/Fuaran-Core/fuaran-core-go/json"
 )
@@ -373,7 +372,7 @@ func sameCell(a, b Cell) bool {
 }
 
 func utf16Less(a, b string) bool {
-	x, y := utf16.Encode([]rune(a)), utf16.Encode([]rune(b))
+	x, y := utf16Units(a), utf16Units(b)
 	for i := 0; i < len(x) && i < len(y); i++ {
 		if x[i] != y[i] {
 			return x[i] < y[i]

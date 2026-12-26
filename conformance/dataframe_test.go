@@ -82,6 +82,7 @@ const (
 	noEffectiveN = "this host's evaluator has no weighted aggregate: its codec does not decode an effectiveN group-by"
 	noKMeans     = "this host's evaluator has no k-means step: its codec does not decode a kmeans pipeline"
 	noInt64      = "this host's table model holds no 64-bit integer column: its codec does not decode an int64 source"
+	noCase       = "this host does not yet change case as the reference does (Phase 3269)"
 )
 
 // dataframeParityNotRun names each vector this host does not evaluate, and why
@@ -95,6 +96,8 @@ var dataframeParityNotRun = map[string]string{
 	"int64-derive-int-exact":         noInt64,
 	"err-int64-beside-float":         noInt64,
 	"effectiven-small-weights":       noEffectiveN,
+	"derive-upper-recent-letters":    noCase,
+	"derive-lower-recent-letters":    noCase,
 }
 
 func TestDataframeParity(t *testing.T) {

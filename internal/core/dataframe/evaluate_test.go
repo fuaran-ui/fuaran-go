@@ -699,16 +699,14 @@ func TestCastsAnswerAsTheReference(t *testing.T) {
 		answers(name, e, c.want)
 	}
 
-	// datePart reads a slice as a cast to int reads a text.
+	// datePart reads digits alone, so no text a cast to int reads around them.
 	part := func(part, s string) (string, ColExpr) {
 		return fmt.Sprintf("%s of %q", part, s),
 			ApplyFn{Fn: "datePart", Args: []ColExpr{Lit{Cell: CellStr(part)}, Lit{Cell: CellStr(s)}}}
 	}
-	for s, want := range map[string]int64{" 202-12-25": 202, "2026-12-25": 2026} {
-		name, e := part("year", s)
-		answers(name, e, CellInt(want))
-	}
-	for _, s := range []string{"1_00-12-25", "\u00a0202-12-25", "202\x00-12-25"} {
+	name, e := part("year", "2026-12-25")
+	answers(name, e, CellInt(2026))
+	for _, s := range []string{" 202-12-25", "1_00-12-25", "\u00a0202-12-25", "202\x00-12-25"} {
 		name, e := part("year", s)
 		refused(name, e, TypeError, "datePart: unparseable component")
 	}
@@ -796,5 +794,87 @@ func TestDateTextIsReadAsTheReference(t *testing.T) {
 	} {
 		name, e := apply("datePart", CellStr(c.part), CellStr(c.text))
 		refused(name, e, TypeError, c.detail)
+	}
+}
+
+// Phase 3268: length and substr count UTF-16 units, substr refuses a cut between
+// the two halves of a character above U+FFFF, and datePart reads a part that is
+// all ASCII digits, as the reference does.
+func TestTextIsCountedAndCutAsTheReference(t *testing.T) {
+	refused, answers := exprChecks(t)
+	apply := func(fn string, args ...Cell) (string, ColExpr) {
+		name, lits := fn, []ColExpr{}
+		for _, a := range args {
+			name += fmt.Sprintf(" %q", fmt.Sprint(a.Value))
+			lits = append(lits, Lit{Cell: a})
+		}
+		return name, ApplyFn{Fn: fn, Args: lits}
+	}
+
+	for s, want := range map[string]int64{
+		"": 0, "abc": 3, "caf\u00e9": 4, "\u20ac": 1, "\uffff": 1, "a\U0001f600b": 4, "\U00010000\U0010ffff": 4,
+	} {
+		name, e := apply("length", CellStr(s))
+		answers(name, e, CellInt(want))
+	}
+
+	for _, c := range []struct {
+		text          string
+		start, length int64
+		want          string
+	}{
+		// No character above U+FFFF: these answers do not move.
+		{"hello", 1, 3, "ell"}, {"hello", -2, 2, "he"}, {"hello", 3, 99, "lo"}, {"hello", 99, 1, ""},
+		{"hello", 2, 0, ""}, {"hello", 2, -1, ""}, {"", 0, 1, ""}, {"\u00e9\u20ac\uffff", 1, 2, "\u20ac\uffff"},
+		{"\u00e9\u20acb", 1, 1, "\u20ac"},
+		// One above it is two units, taken whole.
+		{"a\U0001f600b", 1, 2, "\U0001f600"}, {"a\U0001f600b", 3, 1, "b"}, {"\U0001f600hello", 0, 3, "\U0001f600h"},
+		{"a\U0001f600b", 1, 0, ""}, {"a\U0001f600b", 3, -1, ""}, {"a\U0001f600", 1, 99, "\U0001f600"},
+		{"\U0001f600\U0001f601", 2, 2, "\U0001f601"}, {"\U0001f600", 99, 1, ""},
+	} {
+		name, e := apply("substr", CellStr(c.text), CellInt(c.start), CellInt(c.length))
+		answers(name, e, CellStr(c.want))
+	}
+	for _, c := range []struct {
+		text          string
+		start, length int64
+		at            string
+	}{
+		{"a\U0001f600b", 2, 2, "2"},  // the start
+		{"a\U0001f600b", 1, 1, "2"},  // the end
+		{"a\U0001f600b", -5, 2, "2"}, // the end, from a start below zero
+		{"a\U0001f600b", 2, 0, "2"},  // no length
+		{"a\U0001f600b", 2, -1, "2"}, // a negative length
+		{"a\U0001f600b", 2, 99, "2"}, // a length past the end
+		// Both: the start is named.
+		{"\U0001f600\U0001f601", 1, 2, "1"},
+		// The end alone, inside the second.
+		{"\U0001f600\U0001f601", 0, 3, "3"},
+	} {
+		name, e := apply("substr", CellStr(c.text), CellInt(c.start), CellInt(c.length))
+		refused(name, e, TypeError, "substr: a cut at position "+c.at+" splits a character above U+FFFF")
+	}
+
+	for _, c := range [][2]string{
+		// A signed part, and one with white space beside its digits.
+		{"year", "+026-12-25"}, {"year", "-026-12-25"}, {"month", "2026--5-07"}, {"month", "2026-+5-07"},
+		{"day", "2026-12-+5"}, {"year", " 026-12-25"}, {"month", "2026- 5-07"}, {"month", "2026-\t5-07"},
+		{"day", "2026-12-5 "}, {"month", "2026-0\u0665-07"}, {"month", "\u00e92026-12-25"},
+	} {
+		name, e := apply("datePart", CellStr(c[0]), CellStr(c[1]))
+		refused(name, e, TypeError, "datePart: unparseable component")
+	}
+	for _, c := range []struct {
+		part string
+		date Cell
+		want int64
+	}{
+		{"year", CellStr("2026-12-25"), 2026}, {"month", CellDate("2026-05-07"), 5},
+		{"day", CellTimestamp("2026-05-07T23:59:59Z"), 7}, {"year", CellStr("0000-00-00"), 0},
+		// A part is not held to a range.
+		{"day", CellStr("2026-02-31"), 31}, {"month", CellStr("2026-99-01"), 99},
+	} {
+		name, e := apply("datePart", CellStr(c.part), c.date)
+		answers(name, e, CellInt(c.want))
 	}
 }

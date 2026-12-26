@@ -523,8 +523,8 @@ func civilDays(c Cell) (int64, *EvalError) {
 const asciiSpaces = " \t\n\v\f\r"
 
 // textToInt is the int32 a text holds: an optional sign and ASCII digits, white
-// space allowed around them. The one integer reading of text: a cast to int and
-// datePart both call it.
+// space allowed around them. The reading a cast to int makes; datePart reads digits
+// alone.
 func textToInt(s string) (int64, bool) {
 	i, err := strconv.ParseInt(strings.Trim(s, asciiSpaces), 10, 32)
 	return i, err == nil
@@ -973,6 +973,11 @@ func applyPower(fn string, args []Cell) (Cell, *EvalError) {
 	return logHost(math.Log10, f), nil
 }
 
+// utf16Units is a text as the reference holds it. Every length and position the text
+// functions answer or take is a count of these units, where a character above U+FFFF
+// is two.
+func utf16Units(s string) []uint16 { return utf16.Encode([]rune(s)) }
+
 func applyScalar(fn string, args []Cell) (Cell, *EvalError) {
 	arity := func(n int) *EvalError {
 		if len(args) != n {
@@ -1037,7 +1042,7 @@ func applyScalar(fn string, args []Cell) (Cell, *EvalError) {
 		s := c.Value.(string)
 		switch fn {
 		case "length":
-			return CellInt(int64(len([]rune(s)))), nil
+			return CellInt(int64(len(utf16Units(s)))), nil
 		case "lower":
 			return CellStr(toLower(s)), nil
 		default:
@@ -1055,10 +1060,17 @@ func applyScalar(fn string, args []Cell) (Cell, *EvalError) {
 		stv, ok2 := start.Value.(int64)
 		lnv, ok3 := length.Value.(int64)
 		if s.Kind == TypeString && ok1 && start.Kind == TypeInt && ok2 && length.Kind == TypeInt && ok3 {
-			runes := []rune(sv)
-			st := clampInt(int(stv), 0, len(runes))
-			ln := clampInt(int(lnv), 0, len(runes)-st)
-			return CellStr(string(runes[st : st+ln])), nil
+			units := utf16Units(sv)
+			st := clampInt(int(stv), 0, len(units))
+			end := st + clampInt(int(lnv), 0, len(units)-st)
+			// Half a character above U+FFFF is no text, so a cut through one is
+			// refused, the start first. A low half always follows its high half here.
+			for _, at := range []int{st, end} {
+				if at < len(units) && units[at]&0xFC00 == 0xDC00 {
+					return Cell{}, evalErr(TypeError, "substr: a cut at position "+strconv.Itoa(at)+" splits a character above U+FFFF")
+				}
+			}
+			return CellStr(string(utf16.Decode(units[st:end]))), nil
 		}
 		return Cell{}, evalErr(TypeError, "substr expects (string, int, int)")
 	case "datePart":
@@ -1077,15 +1089,18 @@ func applyScalar(fn string, args []Cell) (Cell, *EvalError) {
 				return Cell{}, evalErr(TypeError, "datePart: unknown part '"+part.Value.(string)+"'")
 			}
 			lo, ln := span[0], span[1]
-			// The part stands at a count of UTF-16 units. Half a surrogate pair
-			// decodes to U+FFFD, which is no digit.
-			if units := utf16.Encode([]rune(ds)); len(units) >= lo+ln {
-				if i, ok := textToInt(string(utf16.Decode(units[lo : lo+ln]))); ok {
-					return CellInt(i), nil
-				}
-				return Cell{}, evalErr(TypeError, "datePart: unparseable component")
+			units := utf16Units(ds)
+			if len(units) < lo+ln {
+				return Cell{}, evalErr(TypeError, "datePart: too short")
 			}
-			return Cell{}, evalErr(TypeError, "datePart: too short")
+			i := int64(0)
+			for _, u := range units[lo : lo+ln] {
+				if u < '0' || u > '9' {
+					return Cell{}, evalErr(TypeError, "datePart: unparseable component")
+				}
+				i = i*10 + int64(u-'0')
+			}
+			return CellInt(i), nil
 		}
 		return Cell{}, evalErr(TypeError, "datePart expects (string part, date/timestamp/string)")
 	case "concat":
