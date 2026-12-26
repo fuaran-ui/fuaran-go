@@ -3,11 +3,7 @@ package dataframe
 import (
 	"math"
 	"sort"
-	"strings"
 )
-
-func toLower(s string) string { return strings.ToLower(s) }
-func toUpper(s string) string { return strings.ToUpper(s) }
 
 // evalFilter checks the predicate's units over the schema before any row, then
 // evaluates the resolved predicate.

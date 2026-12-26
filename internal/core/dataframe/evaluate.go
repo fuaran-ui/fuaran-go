@@ -1044,9 +1044,9 @@ func applyScalar(fn string, args []Cell) (Cell, *EvalError) {
 		case "length":
 			return CellInt(int64(len(utf16Units(s)))), nil
 		case "lower":
-			return CellStr(toLower(s)), nil
+			return CellStr(lowerText(s)), nil
 		default:
-			return CellStr(toUpper(s)), nil
+			return CellStr(upperText(s)), nil
 		}
 	case "substr":
 		if e := arity(3); e != nil {
