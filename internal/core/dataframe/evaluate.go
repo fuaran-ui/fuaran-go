@@ -1,6 +1,7 @@
 package dataframe
 
 import (
+	"cmp"
 	"errors"
 	"math"
 	"math/big"
@@ -206,10 +207,10 @@ func compareCells(a, b Cell) (int, bool) {
 		return sign(b2i(a.Value.(bool)) - b2i(b.Value.(bool))), true
 	}
 	if a.Kind == TypeTimestamp && b.Kind == TypeTimestamp {
-		return strCmp(instantKey(a.Value.(string)), instantKey(b.Value.(string))), true
+		return compareText(instantKey(a.Value.(string)), instantKey(b.Value.(string))), true
 	}
 	if a.Kind == b.Kind && (a.Kind == TypeString || a.Kind == TypeDate) {
-		return strCmp(a.Value.(string), b.Value.(string)), true
+		return compareText(a.Value.(string), b.Value.(string)), true
 	}
 	return 0, false
 }
@@ -252,14 +253,27 @@ func b2i(b bool) float64 {
 	return 0
 }
 
-func strCmp(a, b string) int {
-	switch {
-	case a > b:
-		return 1
-	case a < b:
-		return -1
+// compareText is the order of text: by UTF-16 unit, as the reference orders it. A
+// character above U+FFFF opens with a unit of U+D800 to U+DBFF, so it stands below
+// U+E000 to U+FFFF. Everywhere else the order of the units is the order of the UTF-8
+// bytes, so the first two bytes that differ decide, and nothing is encoded: 0xF0 and up
+// open a character above U+FFFF, 0xEE and 0xEF one of U+E000 to U+FFFF. An opening the
+// two share is passed over sixteen bytes at a time.
+func compareText(a, b string) int {
+	for len(a) >= 16 && len(b) >= 16 && a[:16] == b[:16] {
+		a, b = a[16:], b[16:]
 	}
-	return 0
+	for i := 0; i < len(a) && i < len(b); i++ {
+		x, y := a[i], b[i]
+		if x == y {
+			continue
+		}
+		if x >= 0xEE && y >= 0xEE && (x >= 0xF0) != (y >= 0xF0) {
+			x, y = y, x
+		}
+		return cmp.Compare(x, y)
+	}
+	return cmp.Compare(len(a), len(b))
 }
 
 // cellEq is present-value comparison equality (int 5 == float 5.0). A decimal

@@ -371,19 +371,9 @@ func sameCell(a, b Cell) bool {
 	return a.Value == b.Value
 }
 
-func utf16Less(a, b string) bool {
-	x, y := utf16Units(a), utf16Units(b)
-	for i := 0; i < len(x) && i < len(y); i++ {
-		if x[i] != y[i] {
-			return x[i] < y[i]
-		}
-	}
-	return len(x) < len(y)
-}
-
 func rowSet(scheme string, rows []RowChange) TableDelta {
 	sorted := append([]RowChange{}, rows...)
-	sort.SliceStable(sorted, func(i, j int) bool { return utf16Less(sorted[i].Key, sorted[j].Key) })
+	sort.SliceStable(sorted, func(i, j int) bool { return compareText(sorted[i].Key, sorted[j].Key) < 0 })
 	if sorted == nil {
 		sorted = []RowChange{}
 	}

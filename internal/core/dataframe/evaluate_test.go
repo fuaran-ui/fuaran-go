@@ -5,9 +5,12 @@ import (
 	"math"
 	"math/big"
 	"math/rand/v2"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	canonical "github.com/Fuaran-Core/fuaran-core-go/json"
 )
 
 // A tiny two-column table: k=["a","b"], x=[1,2].
@@ -959,6 +962,123 @@ func TestNonFiniteFloatIsWrittenAsItsToken(t *testing.T) {
 		answers("concat "+c.want, ApplyFn{Fn: "concat", Args: []ColExpr{Lit{Cell: CellStr("a")}, lit, Lit{Cell: CellFloat(1.5)}}}, CellStr("a"+c.want+"1.5"))
 		for _, ty := range []string{TypeTimestamp, TypeTimestampMs, TypeTimestampUs, TypeTimestampNs} {
 			refused("cast "+c.want+" to "+ty, Cast{Type: ty, Expr: lit}, TypeError, "cannot cast to timestamp")
+		}
+	}
+}
+
+// textsInOrder is texts in the reference's order, by UTF-16 unit: a character above
+// U+FFFF stands below U+E000 to U+FFFF, alone and after a shared opening. The texts
+// that hold none above U+FFFF stand in the order of their bytes.
+var textsInOrder = []string{
+	"", "A", "a", "ab", "a\u00e9", "a\ud7ff", "a\U0001f600", "a\ue000", "a\uff21", "a\uffff", "b", "\u00e9", "\ud7ff",
+	"\U00010000", "\U0001f600", "\U0001f600a", "\U0001f601", "\U0010ffff", "\ue000", "\uff21", "\uff21a", "\uffff",
+}
+
+// Phase 3278: every step that orders text orders it by UTF-16 unit, as the reference does.
+func TestTextIsOrderedAsTheReference(t *testing.T) {
+	texts := make([]Cell, len(textsInOrder))
+	for i, s := range textsInOrder {
+		texts[i] = CellStr(s)
+	}
+	// x is the texts from the last to the first, k one key, n the place of each.
+	in := Table{Schema: Schema{{Name: "x", Type: TypeString}, {Name: "k", Type: TypeString}, {Name: "n", Type: TypeInt}}}
+	x, k, n := make([]Cell, len(texts)), make([]Cell, len(texts)), make([]Cell, len(texts))
+	for i := range texts {
+		at := len(texts) - 1 - i
+		x[i], k[i], n[i] = texts[at], CellStr("k"), CellInt(int64(at+1))
+	}
+	in.Columns = []Column{{Name: "x", Type: TypeString, Cells: x}, {Name: "k", Type: TypeString, Cells: k}, {Name: "n", Type: TypeInt, Cells: n}}
+	column := func(name string, step Transform, of string) []Cell {
+		t.Helper()
+		out, err := EvalPipeline([]Transform{step}, in)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for _, c := range out.Columns {
+			if c.Name == of {
+				return c.Cells
+			}
+		}
+		t.Fatalf("%s answers no column %q", name, of)
+		return nil
+	}
+	same := func(name string, got, want []Cell) {
+		t.Helper()
+		if !slices.Equal(got, want) {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+
+	backwards := slices.Clone(texts)
+	slices.Reverse(backwards)
+	up, down := []OrderKey{{Col: "x", Dir: "asc"}}, []OrderKey{{Col: "x", Dir: "desc"}}
+	same("sort up", column("sort up", Sort{By: up}, "x"), texts)
+	same("sort down", column("sort down", Sort{By: down}, "x"), backwards)
+	same("a second key", column("a second key", Sort{By: append([]OrderKey{{Col: "k", Dir: "asc"}}, up...)}, "x"), texts)
+
+	window := func(fn string) []Cell {
+		return column(fn, Window{Spec: WindowSpec{PartitionBy: []string{"k"}, OrderBy: up, Fn: fn, Of: "x", As: "o"}}, "o")
+	}
+	same("rank", window("rank"), n)
+	same("rowNumber", window("rowNumber"), n)
+	same("lag", window("lag"), append(slices.Clone(backwards[1:]), Null))
+	same("lead", window("lead"), append([]Cell{Null}, backwards[:len(backwards)-1]...))
+
+	pivoted, err := EvalPipeline([]Transform{Pivot{Spec: PivotSpec{Index: []string{"k"}, On: "x", Values: "n", Agg: "min"}}}, in)
+	if err != nil {
+		t.Fatalf("pivot: %v", err)
+	}
+	var names []string
+	for _, e := range pivoted.Schema[1:] {
+		names = append(names, e.Name)
+	}
+	if !slices.Equal(names, textsInOrder) {
+		t.Errorf("the columns of a pivot = %q, want %q", names, textsInOrder)
+	}
+
+	_, answers := exprChecks(t)
+	for i, a := range texts {
+		for j, b := range texts {
+			for op, want := range map[string]bool{"eq": i == j, "ne": i != j, "lt": i < j, "le": i <= j, "gt": i > j, "ge": i >= j} {
+				answers(fmt.Sprintf("%q %s %q", a.Value, op, b.Value), Binary{Op: op, Left: Lit{Cell: a}, Right: Lit{Cell: b}}, CellBool(want))
+			}
+			low, high := texts[min(i, j)], texts[max(i, j)]
+			answers(fmt.Sprintf("least of %q and %q", a.Value, b.Value), ApplyFn{Fn: "least", Args: []ColExpr{Lit{Cell: a}, Lit{Cell: b}}}, low)
+			answers(fmt.Sprintf("greatest of %q and %q", a.Value, b.Value), ApplyFn{Fn: "greatest", Args: []ColExpr{Lit{Cell: a}, Lit{Cell: b}}}, high)
+			if got := extreme(true, []Cell{a, b}); got != low {
+				t.Errorf("min of %q and %q = %q", a.Value, b.Value, got.Value)
+			}
+			if got := extreme(false, []Cell{a, b}); got != high {
+				t.Errorf("max of %q and %q = %q", a.Value, b.Value, got.Value)
+			}
+		}
+	}
+}
+
+// Phase 3278: compareText reads bytes and encodes nothing. Over drawn texts it answers
+// what the canonical key order answers, which encodes both; and over texts with no
+// character above U+FFFF, what the order of the bytes answers.
+func TestCompareTextIsTheOrderOfTheUnits(t *testing.T) {
+	below := []rune{0, 'a', 'b', 0x7f, 0x80, 0xe9, 0x7ff, 0x800, 0xd7ff, 0xe000, 0xefff, 0xf000, 0xff21, 0xffff}
+	all := append([]rune{0x10000, 0x1f600, 0x1f601, 0xfffff, 0x100000, 0x10ffff}, below...)
+	draw := rand.New(rand.NewPCG(3278, 0))
+	text := func(from []rune, opening string) string {
+		out := []rune(opening)
+		for range draw.IntN(4) {
+			out = append(out, from[draw.IntN(len(from))])
+		}
+		return string(out)
+	}
+	for range 50000 {
+		// An opening of up to forty characters, so the sixteen-byte steps end anywhere.
+		opening := strings.Repeat("a\u00e9", draw.IntN(21))
+		a, b := text(all, opening), text(all, opening)
+		if got, want := compareText(a, b), canonical.OrdinalCompare(a, b); got != want {
+			t.Fatalf("compareText(%q, %q) = %d, want %d", a, b, got, want)
+		}
+		a, b = text(below, opening), text(below, opening)
+		if got, want := compareText(a, b), strings.Compare(a, b); got != want {
+			t.Fatalf("compareText(%q, %q) = %d, want the order of the bytes, %d", a, b, got, want)
 		}
 	}
 }

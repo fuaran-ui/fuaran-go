@@ -580,7 +580,7 @@ func evalPivot(f Frame, spec PivotSpec) (Frame, *EvalError) {
 			}
 		}
 	}
-	sort.SliceStable(onValues, func(i, j int) bool { return cellString(onValues[i]) < cellString(onValues[j]) })
+	sort.SliceStable(onValues, func(i, j int) bool { return compareText(cellString(onValues[i]), cellString(onValues[j])) < 0 })
 	outs := make([][2]string, 0, len(spec.Index)+len(onValues))
 	for _, n := range spec.Index {
 		outs = append(outs, [2]string{n, "the index column '" + n + "'"})
