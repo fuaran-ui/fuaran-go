@@ -45,6 +45,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"regexp"
 	"sort"
@@ -53,6 +54,7 @@ import (
 	"unicode/utf16"
 
 	canonical "github.com/Fuaran-Core/fuaran-core-go/json"
+	"github.com/fuaran-ui/fuaran-go/internal/core/numtext"
 )
 
 // MirroredCoreVersion is the Fuaran.Core version whose capability semantics
@@ -526,7 +528,7 @@ func readFloat(s string) (float64, bool) {
 	if !floatShape.MatchString(s) {
 		return 0, false
 	}
-	v, err := strconv.ParseFloat(s, 64)
+	v, err := numtext.ParseFloat(s)
 	if math.IsInf(v, 0) || (err != nil && !errors.Is(err, strconv.ErrRange)) {
 		return 0, false
 	}
@@ -547,11 +549,30 @@ func slotKindOf(s string) (string, bool) {
 		return "", false
 	}
 	obj, ok := doc.(map[string]any)
-	if !ok {
+	if !ok || !numbersInRange(s) {
 		return "", false
 	}
 	kind, ok := obj["kind"].(string)
 	return kind, ok
+}
+
+// numbersInRange is whether every number of a JSON document has a finite float. The
+// document decode reads with encoding/json's own reader, which misses the ones only
+// numtext reads rightly.
+func numbersInRange(s string) bool {
+	dec := json.NewDecoder(strings.NewReader(s))
+	dec.UseNumber()
+	for {
+		token, err := dec.Token()
+		if err != nil {
+			return err == io.EOF
+		}
+		if n, ok := token.(json.Number); ok {
+			if _, err := numtext.ParseFloat(string(n)); err != nil {
+				return false
+			}
+		}
+	}
 }
 
 // invocationSpace is the value space an argument for this hole must lie in.

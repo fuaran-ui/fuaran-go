@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	canonical "github.com/Fuaran-Core/fuaran-core-go/json"
+	"github.com/fuaran-ui/fuaran-go/internal/core/numtext"
 )
 
 // The decode half of the canonical codec for the Compute-layer wire surface.
@@ -28,7 +29,7 @@ func isIntToken(n json.Number) bool { return !strings.ContainsAny(string(n), ".e
 // signed 32-bit range — an int column's value under WIRE_FORMAT §3.6.28 (§7.1's
 // integer-slot rule), read by value rather than spelling — or ok=false.
 func Int32Value(n json.Number) (int32, bool) {
-	f, err := n.Float64()
+	f, err := numtext.ParseFloat(string(n))
 	if err != nil || f != math.Floor(f) || f < math.MinInt32 || f > math.MaxInt32 {
 		return 0, false
 	}
@@ -213,7 +214,7 @@ func ReadInstant(col, ty string, v any) (text, malformed string, mismatch bool) 
 	if !ok {
 		return "", "", true
 	}
-	f, err := num.Float64()
+	f, err := numtext.ParseFloat(string(num))
 	if err != nil || f != math.Floor(f) || math.Abs(f) >= 9e15 {
 		return "", "", true
 	}
@@ -268,7 +269,7 @@ func decodeCellValue(col, ty string, v any) (Cell, *ColumnError) {
 		}
 	case TypeFloat:
 		if n, ok := v.(json.Number); ok {
-			f, _ := n.Float64()
+			f, _ := numtext.ParseFloat(string(n))
 			return CellFloat(f), nil
 		}
 	case TypeBool:
@@ -332,7 +333,7 @@ func exactWholeToken(n json.Number) (string, bool) {
 		}
 		return strconv.FormatInt(i, 10), true
 	}
-	f, err := n.Float64()
+	f, err := numtext.ParseFloat(string(n))
 	if err != nil || f != math.Floor(f) || math.Abs(f) > int53Max {
 		return "", false
 	}
@@ -597,7 +598,7 @@ func decodeSourceJSON(el any) (DataSource, *ColumnError) {
 		return nil, e
 	}
 	if !haveSchema {
-		// Infer from the columns object, Ordinal key order.
+		// Infer from the columns object, its names in UTF-16 order.
 		m, ok := columnsV.(map[string]any)
 		if !ok {
 			return nil, cerr(MalformedShape, "columns: expected object")
@@ -606,7 +607,7 @@ func decodeSourceJSON(el any) (DataSource, *ColumnError) {
 		for k := range m {
 			names = append(names, k)
 		}
-		sort.Strings(names)
+		sort.Slice(names, func(i, j int) bool { return compareText(names[i], names[j]) < 0 })
 		for _, name := range names {
 			values, _, ce := columnParts(name, m[name])
 			if ce != nil {
@@ -661,7 +662,7 @@ func decodeCellLiteral(el any) (Cell, *ColumnError) {
 		}
 	case "Float":
 		if n, ok := v.(json.Number); ok {
-			f, _ := n.Float64()
+			f, _ := numtext.ParseFloat(string(n))
 			return CellFloat(f), nil
 		}
 	case "Bool":
@@ -1304,7 +1305,7 @@ func DecodeTransform(el any) (Transform, *ColumnError) {
 					i, _ := t.Int64()
 					cell = CellInt(i)
 				} else {
-					f, _ := t.Float64()
+					f, _ := numtext.ParseFloat(string(t))
 					cell = CellFloat(f)
 				}
 			default:

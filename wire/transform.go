@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/fuaran-ui/fuaran-go/canonical"
 	coredf "github.com/fuaran-ui/fuaran-go/internal/core/dataframe"
 )
 
@@ -390,7 +391,7 @@ func decodeFrameSource(raw any) Value {
 		for k := range columnsRaw {
 			names = append(names, k)
 		}
-		sort.Strings(names)
+		canonical.SortKeys(names)
 		for _, name := range names {
 			values, _ := frameColumnParts(name, columnsRaw[name])
 			schema = append(schema, schemaEntry{name: name, ty: inferFrameColumnType(name, values)})

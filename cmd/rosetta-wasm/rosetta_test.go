@@ -47,3 +47,20 @@ func TestMalformedHolesError(t *testing.T) {
 		t.Error("malformed holes JSON must return an error")
 	}
 }
+
+// Phase 3280: a hole's number reads to its value whatever its length, and one past the
+// finite range is refused.
+func TestLongHoleReadsToItsValue(t *testing.T) {
+	holes := func(n string) string { return strings.Replace(defaultHoles, "1280", n, 1) }
+	if got, err := encodeFromHoles(holes("128" + strings.Repeat("0", 900) + "e-899")); err != nil || got != referenceWire {
+		t.Errorf("1280, spelt long, encodes as %s, %v", got, err)
+	}
+	for _, n := range []string{"1" + strings.Repeat("0", 900) + "e-500", "1e400", `"5"`, "true"} {
+		if got, err := encodeFromHoles(holes(n)); err == nil {
+			t.Errorf("a value of %.8s, %d characters, encodes as %s", n, len(n), got)
+		}
+	}
+	if _, err := encodeFromHoles(holes("null")); err != nil {
+		t.Errorf("a null is read as before, not refused: %v", err)
+	}
+}

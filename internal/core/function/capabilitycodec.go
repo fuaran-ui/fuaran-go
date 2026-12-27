@@ -33,6 +33,7 @@ import (
 	"strings"
 
 	canonical "github.com/Fuaran-Core/fuaran-core-go/json"
+	"github.com/fuaran-ui/fuaran-go/internal/core/numtext"
 )
 
 // ─── canonical rendering ────────────────────────────────────────────────────
@@ -267,7 +268,7 @@ func numField(obj map[string]any, name string) (float64, error) {
 	if !ok {
 		return 0, errors.New("field is not a number: " + name)
 	}
-	f, err := n.Float64()
+	f, err := numtext.ParseFloat(string(n))
 	if err != nil {
 		return 0, errors.New("field is not a finite number: " + name)
 	}

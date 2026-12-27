@@ -19,6 +19,7 @@ package main
 import (
 	"encoding/json"
 
+	"github.com/fuaran-ui/fuaran-go/internal/core/numtext"
 	"github.com/fuaran-ui/fuaran-go/wire"
 )
 
@@ -27,19 +28,32 @@ import (
 // Python/Rust hosts. Every host receives exactly these six scalars and builds
 // its own tree.
 type holes struct {
-	LabelA string  `json:"labelA"`
-	ValueA float64 `json:"valueA"`
-	LabelB string  `json:"labelB"`
-	ValueB float64 `json:"valueB"`
-	LabelC string  `json:"labelC"`
-	ValueC float64 `json:"valueC"`
+	LabelA string `json:"labelA"`
+	ValueA number `json:"valueA"`
+	LabelB string `json:"labelB"`
+	ValueB number `json:"valueB"`
+	LabelC string `json:"labelC"`
+	ValueC number `json:"valueC"`
+}
+
+// number is a float64 whose JSON text is read by the codec's own number reading, as
+// every number of a wire document is.
+type number float64
+
+func (n *number) UnmarshalJSON(text []byte) error {
+	if string(text) == "null" {
+		return nil // as encoding/json reads a null into a float64
+	}
+	f, err := numtext.ParseFloat(string(text))
+	*n = number(f)
+	return err
 }
 
 // metric builds one default-styled Metric node. Only label and value are
 // non-default, so the canonical encoder emits the bare `{"$type":"Metric",…}`
 // form (omit-when-default, WIRE_FORMAT.md §3.6). The value is a Float so it takes
 // the canonical shortest-round-trip number form every host shares.
-func metric(id, label string, value float64) wire.Node {
+func metric(id, label string, value number) wire.Node {
 	return wire.Node{
 		ID: id,
 		Kind: wire.Obj{Tag: "Metric", Fields: map[string]wire.Value{

@@ -5,6 +5,7 @@ import (
 	"math"
 	"sort"
 
+	"github.com/fuaran-ui/fuaran-go/internal/core/numtext"
 	"github.com/fuaran-ui/fuaran-go/wire"
 )
 
@@ -26,7 +27,7 @@ func arrOf(v any) ([]any, bool)          { a, ok := v.([]any); return a, ok }
 
 func numOf(v any) (float64, bool) {
 	if n, ok := v.(json.Number); ok {
-		f, err := n.Float64()
+		f, err := numtext.ParseFloat(string(n))
 		return f, err == nil
 	}
 	return 0, false

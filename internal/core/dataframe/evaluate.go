@@ -11,6 +11,7 @@ import (
 	"unicode/utf16"
 
 	canonical "github.com/Fuaran-Core/fuaran-core-go/json"
+	"github.com/fuaran-ui/fuaran-go/internal/core/numtext"
 )
 
 // The pure columnar reference evaluator — a fold over the pipeline threading a
@@ -548,19 +549,13 @@ func textToInt(s string) (int64, bool) {
 
 // textToFloat is the float a text holds, white space allowed around it: a decimal
 // number, an infinity past the range and a signed zero below it, or NaN / Infinity
-// in any case, with an optional sign. The form is checked before strconv is asked
-// for the value, because ParseFloat also reads a hexadecimal float and "inf".
+// in any case, with an optional sign. The form is checked before the value is asked
+// for, because ParseFloat also reads a hexadecimal float and "inf".
 func textToFloat(s string) (float64, bool) {
 	t := strings.Trim(s, asciiSpaces)
 	if strings.Trim(t, "0123456789+-.eE") == "" {
-		f, err := strconv.ParseFloat(t, 64)
-		if err != nil && !errors.Is(err, strconv.ErrRange) {
-			return 0, false
-		}
-		if len(t) > 800 {
-			f, _ = strconv.ParseFloat(shortFloatText(t), 64)
-		}
-		return f, true
+		f, err := numtext.ParseFloat(t)
+		return f, err == nil || errors.Is(err, strconv.ErrRange)
 	}
 	word, sign := t, 1
 	if t[0] == '+' || t[0] == '-' {
@@ -576,56 +571,6 @@ func textToFloat(s string) (float64, bool) {
 		return math.Inf(sign), true
 	}
 	return 0, false
-}
-
-// floatDigits is more significant digits than the midpoint of two neighbouring
-// floats has (768 at most), so of the digits past it a reading depends only on
-// whether one is not zero.
-const floatDigits = 780
-
-// shortFloatText is a decimal number of at most floatDigits+1 significant digits
-// that reads to the float t does, t being a number ParseFloat accepts. ParseFloat
-// keeps 800 digits and loses the place of the point when more stand before it, and
-// it stops reading an exponent past 10000; here the digits are counted, whatever
-// their number, and the point's place and the exponent are one sum.
-func shortFloatText(t string) string {
-	mantissa, exponent := t, int64(0)
-	if at := strings.IndexAny(t, "eE"); at >= 0 {
-		// Past int64 it is the nearest bound, and past any text's length either way.
-		exponent, _ = strconv.ParseInt(t[at+1:], 10, 64)
-		exponent = min(max(exponent, math.MinInt64/2), math.MaxInt64/2)
-		mantissa = t[:at]
-	}
-	sign := ""
-	if mantissa[0] == '-' {
-		sign = "-"
-	}
-	digits := make([]byte, 0, floatDigits+1)
-	point, rest := false, false
-	// t is 0.<digits> times ten to the exponent.
-	for _, b := range []byte(strings.TrimLeft(mantissa, "+-")) {
-		switch {
-		case b == '.':
-			point = true
-			continue
-		case b == '0' && len(digits) == 0:
-			if point {
-				exponent--
-			}
-			continue
-		case len(digits) < floatDigits:
-			digits = append(digits, b)
-		case b != '0':
-			rest = true
-		}
-		if !point {
-			exponent++
-		}
-	}
-	if rest {
-		digits = append(digits, '1')
-	}
-	return sign + "0." + string(digits) + "e" + strconv.FormatInt(exponent, 10)
 }
 
 // floatToInt truncates a finite float inside the int32 band toward zero; any
@@ -1774,7 +1719,7 @@ func cellKey(c Cell) string {
 	case TypeInt:
 		return "i\x00" + strconv.FormatInt(c.Value.(int64), 10)
 	case TypeFloat:
-		return "f\x00" + canonical.FormatFiniteDouble(c.Value.(float64))
+		return "f\x00" + floatToken(c.Value.(float64))
 	case TypeBool:
 		if c.Value.(bool) {
 			return "b\x001"

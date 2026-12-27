@@ -13,6 +13,8 @@ import (
 	"math"
 	"strings"
 	"testing"
+
+	canonical "github.com/Fuaran-Core/fuaran-core-go/json"
 )
 
 // decodeDoc parses a declaration the way the bounded parser hands one over
@@ -337,5 +339,36 @@ func TestThePipelineTypeCheckNamesEachRefusal(t *testing.T) {
 		inv("a", "score", ints, from("x", "b")), inv("b", "score", ints, from("x", "a"))}})
 	if e == nil || strings.Join(e.Cycle, ",") != "a,b" {
 		t.Errorf("cycle named %v, want [a b]", e)
+	}
+}
+
+// Phase 3280: an argument, a declared bound and a number inside a tree argument read to
+// their value whatever their length, and one past the finite range is refused.
+func TestLongNumberReadsToItsValue(t *testing.T) {
+	zeros := func(n int) string { return strings.Repeat("0", n) }
+	space := &Space{Kind: "floatRange", Min: -math.MaxFloat64, Max: math.MaxFloat64}
+	for want, n := range map[string]string{"1": "1" + zeros(5000) + "e-5000", "10": "1" + zeros(900) + "e-899", "7": "7" + zeros(900) + ".0e-900"} {
+		if got, ok := Canonical(space, n); !ok || got != want {
+			t.Errorf("an argument of %s reads as %s, %v", want, got, ok)
+		}
+		bound, err := numField(map[string]any{"max": json.Number(n)}, "max")
+		if got := canonical.FormatFiniteDouble(bound); err != nil || got != want {
+			t.Errorf("a bound of %s reads as %s, %v", want, got, err)
+		}
+		if kind, ok := slotKindOf(`{"kind":"Chart","at":[` + n + `]}`); !ok || kind != "Chart" {
+			t.Errorf("a tree holding %s has kind %q, %v", want, kind, ok)
+		}
+	}
+	past := "1" + zeros(900) + "e-500"
+	if got, ok := Canonical(space, past); ok {
+		t.Errorf("an argument of 1e400, spelt long, reads as %s", got)
+	}
+	if got, err := numField(map[string]any{"max": json.Number(past)}, "max"); err == nil {
+		t.Errorf("a bound of 1e400, spelt long, reads as %v", got)
+	}
+	for _, n := range []string{past, "1e400"} {
+		if _, ok := slotKindOf(`{"kind":"Chart","at":[` + n + `]}`); ok {
+			t.Errorf("a tree holding 1e400, in %d characters, is taken", len(n))
+		}
 	}
 }

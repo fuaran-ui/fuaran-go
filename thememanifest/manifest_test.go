@@ -1,6 +1,9 @@
 package thememanifest
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func sp(s string) *string { return &s }
 
@@ -128,5 +131,22 @@ func TestMergeLastWriteWins(t *testing.T) {
 	}
 	if a := TryGetToken("a", m); a == nil || a.Value != "1px" {
 		t.Fatalf("a: %v", a)
+	}
+}
+
+// Phase 3280: a weight reads to its value whatever its length, and one past the finite
+// range is refused.
+func TestLongNumberReadsToItsValue(t *testing.T) {
+	zeros := func(n int) string { return strings.Repeat("0", n) }
+	manifest := func(weight string) string {
+		return `{"tokens":{"a":{"$value":"1"}},"invariants":[{"kind":"ContrastFloor","role":"Brand","minRatio":7,"weight":` + weight + `}]}`
+	}
+	for want, n := range map[float64]string{1: "1" + zeros(5000) + "e-5000", 10: "1" + zeros(900) + "e-899", 7: "7" + zeros(900) + ".0e-900"} {
+		if m, err := Decode(manifest(n)); err != nil || m.Invariants[0].Weight != want {
+			t.Errorf("a weight of %v reads as %+v, %v", want, m, err)
+		}
+	}
+	if _, err := Decode(manifest("1" + zeros(900) + "e-500")); err == nil {
+		t.Error("a weight of 1e400, spelt long, is read")
 	}
 }

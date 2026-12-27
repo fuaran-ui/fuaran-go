@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/fuaran-ui/fuaran-go/canonical"
+	"github.com/fuaran-ui/fuaran-go/internal/core/numtext"
 	"github.com/fuaran-ui/fuaran-go/wire/idl"
 )
 
@@ -110,7 +111,7 @@ func parseJSON(text string) any {
 // 2^53, so a range check on the value would admit it.
 func checkNumberToken(n json.Number) {
 	lit := string(n)
-	f, _ := strconv.ParseFloat(lit, 64)
+	f, _ := numtext.ParseFloat(lit)
 	if math.IsInf(f, 0) || math.IsNaN(f) {
 		fail(CodeInvalidJSON, "$", "number outside the finite double range; it cannot round-trip on the wire: "+lit)
 	}
@@ -328,7 +329,7 @@ func expectInt(raw any, path string) int64 {
 	}
 	// A number written with a fraction or an exponent. It is admissible exactly
 	// when its VALUE is an integer the slot can hold.
-	f, err := n.Float64()
+	f, err := numtext.ParseFloat(lit)
 	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
 		failExpecting(
 			CodeWrongType,
@@ -435,7 +436,7 @@ func numberValue(n json.Number) Value {
 			}
 		}
 	}
-	f, _ := n.Float64()
+	f, _ := numtext.ParseFloat(lit)
 	return Float(f)
 }
 

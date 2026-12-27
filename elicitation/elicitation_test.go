@@ -1,7 +1,9 @@
 package elicitation
 
 import (
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/fuaran-ui/fuaran-go/wire"
@@ -49,5 +51,34 @@ func TestAnswerDocAcceptAndReject(t *testing.T) {
 	err = DecodeAnswerDoc(`{"answer":{"rating":"4"},` + contract + `}`)
 	if !errors.As(err, &derr) || derr.Code != CodeAnswerTypeMismatch {
 		t.Errorf("expected ANSWER_TYPE_MISMATCH, got %v", err)
+	}
+}
+
+// Phase 3280: a bound, and an answer judged against it, reads to its value whatever its
+// length, and an answer past the finite range is refused.
+func TestLongNumberReadsToItsValue(t *testing.T) {
+	zeros := func(n int) string { return strings.Repeat("0", n) }
+	past := json.Number("1" + zeros(900) + "e-500")
+	for want, n := range map[float64]json.Number{
+		1: json.Number("1" + zeros(5000) + "e-5000"), 10: json.Number("1" + zeros(900) + "e-899"), 7: json.Number("7" + zeros(900) + ".0e-900"),
+	} {
+		space, err := decodeSpace(map[string]any{"$type": "floatRange", "min": n, "max": n}, "$")
+		if err != nil || space.Min != want || space.Max != want {
+			t.Errorf("a bound of %v reads as %v, %v", want, space, err)
+		}
+		if !isWholeInt32(n) {
+			t.Errorf("%v is not read as a whole number", want)
+		}
+		for _, kind := range []string{"intRange", "floatRange"} {
+			if err := conformsToSpace(n, Space{Kind: kind, Min: want, Max: want}, "$"); err != nil {
+				t.Errorf("%v is outside its own %s: %v", want, kind, err)
+			}
+		}
+	}
+	if _, err := decodeSpace(map[string]any{"$type": "floatRange", "min": json.Number("0"), "max": past}, "$"); err == nil {
+		t.Error("a bound of 1e400, spelt long, is read")
+	}
+	if _, ok := numOf(past); ok {
+		t.Error("an answer of 1e400, spelt long, is read")
 	}
 }

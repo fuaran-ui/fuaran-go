@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strconv"
 
+	"github.com/fuaran-ui/fuaran-go/internal/core/numtext"
 	"github.com/fuaran-ui/fuaran-go/wire"
 )
 
@@ -52,7 +53,7 @@ func asNum(v any) *float64 {
 	case float64:
 		return &n
 	case json.Number:
-		f, err := n.Float64()
+		f, err := numtext.ParseFloat(string(n))
 		if err != nil {
 			return nil
 		}

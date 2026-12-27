@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	canonical "github.com/Fuaran-Core/fuaran-core-go/json"
+	"github.com/fuaran-ui/fuaran-go/internal/core/numtext"
 )
 
 // ── the op, the edit, the refusals ───────────────────────────────────────────
@@ -318,18 +319,7 @@ func CellToken(c Cell) string {
 	case TypeInt:
 		return "i:" + strconv.FormatInt(c.Value.(int64), 10)
 	case TypeFloat:
-		f := c.Value.(float64)
-		switch {
-		case math.IsNaN(f):
-			return "f:NaN"
-		case math.IsInf(f, 1):
-			return "f:Inf"
-		case math.IsInf(f, -1):
-			return "f:-Inf"
-		case f == 0:
-			f = 0
-		}
-		return "f:" + canonical.FormatFiniteDouble(f)
+		return "f:" + floatToken(c.Value.(float64))
 	case TypeBool:
 		if c.Value.(bool) {
 			return "b:1"
@@ -345,6 +335,20 @@ func CellToken(c Cell) string {
 		return "m:" + decimalCanonicalOrSelf(c.Value.(string))
 	}
 	return "n:"
+}
+
+// floatToken spells a float as an identity: every NaN is one token, each infinity its
+// own, and -0 shares 0's. No finite float is spelt as the first three are.
+func floatToken(f float64) string {
+	switch {
+	case math.IsNaN(f):
+		return "NaN"
+	case math.IsInf(f, 1):
+		return "Inf"
+	case math.IsInf(f, -1):
+		return "-Inf"
+	}
+	return canonical.FormatFiniteDouble(f)
 }
 
 func keysOf(t Table, field string) []*string {
@@ -484,7 +488,7 @@ func decodeOpCell(el any) (Cell, *ColumnError) {
 		return Cell{}, gridEditError("cell: expected int")
 	case "Float":
 		if n, ok := v.(json.Number); ok {
-			if f, err := n.Float64(); err == nil {
+			if f, err := numtext.ParseFloat(string(n)); err == nil {
 				return CellFloat(f), nil
 			}
 		}

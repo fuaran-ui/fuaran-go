@@ -1082,3 +1082,80 @@ func TestCompareTextIsTheOrderOfTheUnits(t *testing.T) {
 		}
 	}
 }
+
+// Phase 3280: a float that is not finite is a key. Every NaN is one key however its bits
+// stand, each infinity its own, -0 and 0 one, and null its own, in every operation that
+// keys by a cell.
+func TestNonFiniteFloatIsAKey(t *testing.T) {
+	float := func(name string, fs ...any) Column {
+		c := Column{Name: name, Type: TypeFloat}
+		for _, f := range fs {
+			if f == nil {
+				c.Cells = append(c.Cells, Null)
+			} else {
+				c.Cells = append(c.Cells, CellFloat(f.(float64)))
+			}
+		}
+		return c
+	}
+	table := func(cols ...Column) Table {
+		out := Table{Columns: cols}
+		for _, c := range cols {
+			out.Schema = append(out.Schema, SchemaEntry{Name: c.Name, Type: c.Type})
+		}
+		return out
+	}
+	nan, inf := math.NaN(), math.Inf(1)
+	v := float("v", nan, math.Float64frombits(math.Float64bits(nan)^1), inf, -inf, inf, math.Copysign(0, -1), 0.0, 1.0, nil)
+	i, k := Column{Name: "i", Type: TypeInt}, Column{Name: "k", Type: TypeString}
+	for n := range v.Cells {
+		i.Cells, k.Cells = append(i.Cells, CellInt(int64(n))), append(k.Cells, CellStr("a"))
+	}
+	other := Embedded{Table: table(float("v", nan, inf, 0.0))}
+	groups := `v="NaN" "Infinity" "-Infinity" 0 1 null`
+	for name, c := range map[string]struct {
+		in   Table
+		step Transform
+		want string
+	}{
+		"groupBy":       {table(v, i), GroupBy{Keys: []string{"v"}, Aggs: []Agg{{Name: "n", Fn: "sum", Of: "i"}}}, groups + "; n=1 6 3 11 7 8"},
+		"distinct":      {table(v), Distinct{}, groups},
+		"countDistinct": {table(v), GroupBy{Aggs: []Agg{{Name: "n", Fn: "countDistinct", Of: "v"}}}, "n=5"},
+		"window": {table(v, i), Window{Spec: WindowSpec{PartitionBy: []string{"v"}, OrderBy: []OrderKey{{Col: "i", Dir: "asc"}}, Fn: "rowNumber", Of: "i", As: "o"}},
+			`v="NaN" "NaN" "Infinity" "-Infinity" "Infinity" 0 0 1 null; i=0 1 2 3 4 5 6 7 8; o=1 2 1 1 2 1 2 1 1`},
+		"pivot index": {table(v, i, k), Pivot{Spec: PivotSpec{Index: []string{"v"}, On: "k", Values: "i", Agg: "sum"}}, groups + "; a=1 6 3 11 7 8"},
+		"pivot on": {table(v, i, k), Pivot{Spec: PivotSpec{Index: []string{"k"}, On: "v", Values: "i", Agg: "sum"}},
+			`k=a; "-Infinity"=3; "Infinity"=6; "NaN"=1; 0=11; 1=7`},
+		"intersect": {table(v), Intersect{Source: other}, `v="NaN" "NaN" "Infinity" "Infinity" 0 0`},
+		"except":    {table(v), Except{Source: other}, `v="-Infinity" 1 null`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, err := EvalPipeline([]Transform{c.step}, c.in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var cols []string
+			for _, col := range out.Columns {
+				cells := make([]string, len(col.Cells))
+				for n, cell := range col.Cells {
+					if cells[n] = cellString(cell); isNull(cell) {
+						cells[n] = "null"
+					}
+				}
+				cols = append(cols, col.Name+"="+strings.Join(cells, " "))
+			}
+			if got := strings.Join(cols, "; "); got != c.want {
+				t.Errorf("got  %s\nwant %s", got, c.want)
+			}
+		})
+	}
+	// A text that spells a float's key is not that float, and no finite float is either.
+	keys := map[string]string{}
+	for _, c := range []Cell{CellFloat(nan), CellFloat(inf), CellFloat(-inf), CellFloat(math.MaxFloat64), CellFloat(0), Null,
+		CellStr("NaN"), CellStr("Inf"), CellStr("-Inf"), CellStr("f\x00NaN"), CellStr(""), CellInt(0)} {
+		if at, taken := keys[cellKey(c)]; taken {
+			t.Errorf("%v and %s share a key", c, at)
+		}
+		keys[cellKey(c)] = cellString(c)
+	}
+}

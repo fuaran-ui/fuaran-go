@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/fuaran-ui/fuaran-go/internal/core/numtext"
 	"github.com/fuaran-ui/fuaran-go/wire"
 	"github.com/fuaran-ui/fuaran-go/wire/idl"
 )
@@ -367,7 +368,7 @@ func numericValue(v wire.Value) (float64, bool) {
 	case wire.Float:
 		return float64(t), true
 	case wire.Str:
-		if f, err := strconv.ParseFloat(string(t), 64); err == nil {
+		if f, err := numtext.ParseFloat(string(t)); err == nil {
 			return f, true
 		}
 	}
@@ -381,7 +382,7 @@ func numericValue(v wire.Value) (float64, bool) {
 // says "there is no number here" in the position where the number is not.
 //
 // It is deliberately NOT numericValue, and the difference is the whole point of
-// the rule. numericValue accepts whatever strconv.ParseFloat accepts, which
+// the rule. numericValue accepts whatever numtext.ParseFloat accepts, which
 // includes "3.5" but also "0x1p-2", "infinity", "+Inf" and "1_0" — an accept set
 // that belongs to this runtime rather than to the format. Two consequences
 // followed from using it here. A host store carrying "3.5" drew a point where
