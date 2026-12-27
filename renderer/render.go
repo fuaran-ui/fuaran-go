@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/fuaran-ui/fuaran-go/dataframe"
 	"github.com/fuaran-ui/fuaran-go/ops"
 	"github.com/fuaran-ui/fuaran-go/wire"
 	"github.com/fuaran-ui/fuaran-go/wire/idl"
@@ -2666,41 +2667,58 @@ func gridCellRank(v wire.Value) int {
 	return 4
 }
 
-func gridCellNumber(v wire.Value) float64 {
-	switch n := v.(type) {
-	case wire.Int:
-		return float64(n)
-	case wire.Float:
-		return float64(n)
-	case wire.Bool:
-		if n {
-			return 1
-		}
-	}
-	return 0
+// gridSortKey is what a row sorts by, read once per sort: its cell's rank and a
+// number that orders the cells of one rank.
+type gridSortKey struct {
+	rank   int
+	number float64
 }
 
-func gridCompareCells(a, b wire.Value) int {
-	ra, rb := gridCellRank(a), gridCellRank(b)
-	if ra != rb {
-		if ra < rb {
-			return -1
+// gridSortKeys is the key of each row's cell under field.
+func gridSortKeys(rows []wire.Obj, field string) []gridSortKey {
+	keys := make([]gridSortKey, len(rows))
+	var texts []dataframe.Cell
+	var textRows []int
+	for i, row := range rows {
+		cell := row.Fields[field]
+		keys[i].rank = gridCellRank(cell)
+		switch v := cell.(type) {
+		case wire.Int:
+			keys[i].number = float64(v)
+		case wire.Float:
+			keys[i].number = float64(v)
+		case wire.Bool:
+			if v {
+				keys[i].number = 1
+			}
+		case wire.Str:
+			texts, textRows = append(texts, dataframe.CellStr(string(v))), append(textRows, i)
 		}
-		return 1
 	}
-	switch ra {
-	case 3:
-		return strings.Compare(strings.ToLower(string(a.(wire.Str))), strings.ToLower(string(b.(wire.Str))))
-	case 0, 1:
-		na, nb := gridCellNumber(a), gridCellNumber(b)
-		switch {
-		case na < nb:
-			return -1
-		case na > nb:
-			return 1
+	if len(texts) > 0 {
+		for i, place := range textRanks(texts) {
+			keys[textRows[i]].number = float64(place.Value.(int64))
 		}
 	}
-	return 0
+	return keys
+}
+
+// textRanks is the place of each text in the order of their lower-cased values,
+// equal ones sharing a place. The evaluator lowers and orders them, so a pipeline
+// that derives `lower` and sorts by it gives the grid's order. It refuses no column
+// whose cells are all text, so a refusal is a defect in the pipeline below.
+func textRanks(texts []dataframe.Cell) []dataframe.Cell {
+	ranked, err := dataframe.EvalPipeline([]dataframe.Transform{
+		dataframe.Derive{Name: "lower", Expr: dataframe.ApplyFn{Fn: "lower", Args: []dataframe.ColExpr{dataframe.Col{Name: "text"}}}},
+		dataframe.Window{Spec: dataframe.WindowSpec{OrderBy: []dataframe.OrderKey{{Col: "lower", Dir: "asc"}}, Fn: "rank", Of: "lower", As: "rank"}},
+	}, dataframe.Table{
+		Schema:  dataframe.Schema{{Name: "text", Type: dataframe.TypeString}},
+		Columns: []dataframe.Column{{Name: "text", Type: dataframe.TypeString, Cells: texts}},
+	})
+	if err != nil {
+		panic("the grid's order of text was refused: " + err.Error())
+	}
+	return ranked.Columns[len(ranked.Columns)-1].Cells
 }
 
 // sortGridRows sorts rows STABLY by a descriptor over the columns' field names.
@@ -2719,14 +2737,26 @@ func sortGridRows(columns []wire.Obj, column int, direction string, rows []wire.
 	if direction == "desc" {
 		sign = -1
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		a, b := out[i].Fields[string(field)], out[j].Fields[string(field)]
-		emptyA, emptyB := gridCellRank(a) == 4, gridCellRank(b) == 4
-		if emptyA || emptyB {
-			return !emptyA && emptyB
+	keys := gridSortKeys(rows, string(field))
+	order := make([]int, len(rows))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(i, j int) bool {
+		a, b := keys[order[i]], keys[order[j]]
+		switch {
+		case a.rank == 4 || b.rank == 4:
+			return a.rank < b.rank
+		case a.rank != b.rank:
+			return sign*(a.rank-b.rank) < 0
+		case sign < 0:
+			return a.number > b.number
 		}
-		return sign*gridCompareCells(a, b) < 0
+		return a.number < b.number
 	})
+	for i, from := range order {
+		out[i] = rows[from]
+	}
 	return out
 }
 

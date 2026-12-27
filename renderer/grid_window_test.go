@@ -23,9 +23,12 @@ package renderer
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -356,4 +359,135 @@ func TestAHostWindowedGridWithNoDeclaredTotalReportsAnUnknownCount(t *testing.T)
 		windowGridJSON(`{"$type":"Query","dependsOn":["w"],"name":"orders"}`, `,"windowStateKey":"w"`),
 		map[string]wire.Value{"orders": pageRowsValue(), "w": windowDescriptor(20, 5)})
 	mustEmit(t, html, `<table class="fuaran-grid" aria-rowcount="-1">`, "an unknown total is -1, never guessed")
+}
+
+// ─── The order of text (Phase 3279) ──────────────────────────────────────────
+//
+// A text column in the grid's order is the column in the order the evaluator
+// gives it, sorted by its lower-cased value. Both sides are rendered grids.
+
+var renderedIndex = regexp.MustCompile(`>@(\d+)@<`)
+
+// textOrder is the authored index of each row of texts, in the order the grid
+// renders them.
+func textOrder(t *testing.T, texts []string, pipeline, grid string) []int {
+	t.Helper()
+	ids, valid := make([]string, len(texts)), make([]bool, len(texts))
+	for i := range texts {
+		ids[i], valid[i] = "@"+strconv.Itoa(i)+"@", true
+	}
+	text := func(v any) string {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	html := renderWindowGrid(t, `{"id":"g","kind":{"$type":"DataGrid","columns":[{"field":"t","kind":{"$type":"Text"},"label":"T"},{"field":"i","kind":{"$type":"Text"},"label":"I"}]`+grid+
+		`,"rowKeyField":"i","source":{"$type":"Transform","pipeline":`+pipeline+`,"source":{"columns":{"i":{"validity":`+text(valid)+`,"values":`+text(ids)+
+		`},"t":{"validity":`+text(valid)+`,"values":`+text(texts)+`}},"schema":[{"name":"i","type":"string"},{"name":"t","type":"string"}]}}}}`, nil)
+	order := []int{}
+	for _, m := range renderedIndex.FindAllStringSubmatch(html, -1) {
+		i, _ := strconv.Atoi(m[1])
+		order = append(order, i)
+	}
+	if len(order) != len(texts) {
+		t.Fatalf("%q: %d rows rendered, want %d", texts, len(order), len(texts))
+	}
+	return order
+}
+
+func gridTextOrder(t *testing.T, texts []string, direction string) []int {
+	t.Helper()
+	return textOrder(t, texts, "[]", `,"defaultSort":{"column":0,"direction":"`+direction+`"},"sortStateKey":"k","windowStateKey":"w"`)
+}
+
+// drawnTexts is lists of two to eight texts drawn from pool, the same on every run.
+func drawnTexts(pool string, lists int) [][]string {
+	letters, draw := []rune(pool), rand.New(rand.NewPCG(3279, 1))
+	out := make([][]string, lists)
+	for i := range out {
+		out[i] = make([]string, 2+draw.IntN(7))
+		for j := range out[i] {
+			for range draw.IntN(5) {
+				out[i][j] += string(letters[draw.IntN(len(letters))])
+			}
+		}
+	}
+	return out
+}
+
+func TestAGridSortsTextAsTheEvaluatorDoes(t *testing.T) {
+	// Letters a runtime's own table may move otherwise, among their neighbours.
+	const rare = "\u0130iI\u0131\u03a3\u03c2\u03c3\ua7cb\u0264\u0265\ua7ce\ua7cf\ua7d2\ua7d4\ua7da\ua7dc\u019b\u1c89\u1c8a\U00010d50\U00010d70\u1e9e\u00df"
+	// Either side of the surrogates: UTF-16 orders these otherwise than code points do.
+	const wide = "\ud7ff\ue000\uff21\ufffd\U00010400\U00010428\U0001f600\U0010ffffaB"
+	for _, c := range []struct {
+		name  string
+		lists [][]string
+	}{
+		{"dotted I", [][]string{{"\u0130a", "ib"}}},
+		{"final sigma", [][]string{{"\u039f\u0394\u039f\u03a3", "\u03bf\u03b4\u03bf\u03c2"}}},
+		{"U+A7CB", [][]string{{"\ua7cba", "\u0265a"}}},
+		{"U+A7CF", [][]string{{"\ua7cfa", "\ua7ceb"}}},
+		{"above U+FFFF", [][]string{{"\uff21", "\U0001f600"}}},
+		{"drawn, rare letters", drawnTexts(rare, 200)},
+		{"drawn, above U+FFFF", drawnTexts(wide, 200)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			differ, first := 0, ""
+			for _, texts := range c.lists {
+				for _, direction := range []string{"asc", "desc"} {
+					evaluated := textOrder(t, texts, `[{"$type":"derive","expr":{"$type":"apply","args":[{"$type":"col","name":"t"}],"fn":"lower"},"name":"s"},{"$type":"sort","by":[{"column":"s","dir":"`+direction+`"}]}]`, "")
+					if got := gridTextOrder(t, texts, direction); !slices.Equal(got, evaluated) {
+						if differ++; differ == 1 {
+							first = fmt.Sprintf("%q %s: grid %v, evaluator %v", texts, direction, got, evaluated)
+						}
+					}
+				}
+			}
+			if differ > 0 {
+				t.Errorf("%d orders differ, the first %s", differ, first)
+			}
+		})
+	}
+}
+
+func TestAGridSortsASCIIAndLatinTextAsItDid(t *testing.T) {
+	for _, pool := range []string{"abcXYZ019 _-~", "aZ\u00c0\u00e0\u00c9\u00e9\u00df\u00ff\u0178\u0100\u0101\u0141\u0142\u017d\u017e\u017f"} {
+		for _, texts := range drawnTexts(pool, 100) {
+			for direction, sign := range map[string]int{"asc": 1, "desc": -1} {
+				before := make([]int, len(texts))
+				for i := range before {
+					before[i] = i
+				}
+				slices.SortStableFunc(before, func(a, b int) int {
+					return sign * strings.Compare(strings.ToLower(texts[a]), strings.ToLower(texts[b]))
+				})
+				if got := gridTextOrder(t, texts, direction); !slices.Equal(got, before) {
+					t.Errorf("%q %s: %v, want %v", texts, direction, got, before)
+				}
+			}
+		}
+	}
+}
+
+func TestEveryRowOfAMixedColumnKeepsItsPlace(t *testing.T) {
+	// The decoder refuses bytes that are not text, but a host's own rows have met no decoder.
+	column := []wire.Obj{{Fields: map[string]wire.Value{"field": wire.Str("t")}}}
+	rows := []wire.Obj{}
+	for _, v := range []wire.Value{wire.Str("\xff"), wire.Null{}, wire.Str("\xed\xa0\x80"), wire.Int(5), wire.Str("A")} {
+		rows = append(rows, wire.Obj{Fields: map[string]wire.Value{"t": v}})
+	}
+	want := map[string][]wire.Value{
+		"asc":  {wire.Int(5), wire.Str("A"), wire.Str("\xed\xa0\x80"), wire.Str("\xff"), wire.Null{}},
+		"desc": {wire.Str("\xff"), wire.Str("\xed\xa0\x80"), wire.Str("A"), wire.Int(5), wire.Null{}},
+	}
+	for direction, cells := range want {
+		for i, row := range sortGridRows(column, 0, direction, rows) {
+			if row.Fields["t"] != cells[i] {
+				t.Errorf("%s: row %d holds %q, want %q", direction, i, row.Fields["t"], cells[i])
+			}
+		}
+	}
 }
