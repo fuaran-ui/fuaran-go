@@ -101,12 +101,14 @@ func evalErr(code, detail string) *EvalError { return &EvalError{Code: code, Det
 
 // ── pinned scalar semantics ──────────────────────────────────────────────────
 
+// cellString is the canonical text of a cell, the reference's cellString: a float
+// that is not finite is its token with the quote marks part of the text, `"NaN"`.
 func cellString(c Cell) string {
 	switch c.Kind {
 	case TypeInt:
 		return strconv.FormatInt(c.Value.(int64), 10)
 	case TypeFloat:
-		return canonical.FormatFiniteDouble(c.Value.(float64))
+		return canonical.FormatNumber(c.Value.(float64))
 	case TypeBool:
 		if c.Value.(bool) {
 			return "true"
@@ -538,7 +540,13 @@ func textToFloat(s string) (float64, bool) {
 	t := strings.Trim(s, asciiSpaces)
 	if strings.Trim(t, "0123456789+-.eE") == "" {
 		f, err := strconv.ParseFloat(t, 64)
-		return f, err == nil || errors.Is(err, strconv.ErrRange)
+		if err != nil && !errors.Is(err, strconv.ErrRange) {
+			return 0, false
+		}
+		if len(t) > 800 {
+			f, _ = strconv.ParseFloat(shortFloatText(t), 64)
+		}
+		return f, true
 	}
 	word, sign := t, 1
 	if t[0] == '+' || t[0] == '-' {
@@ -554,6 +562,56 @@ func textToFloat(s string) (float64, bool) {
 		return math.Inf(sign), true
 	}
 	return 0, false
+}
+
+// floatDigits is more significant digits than the midpoint of two neighbouring
+// floats has (768 at most), so of the digits past it a reading depends only on
+// whether one is not zero.
+const floatDigits = 780
+
+// shortFloatText is a decimal number of at most floatDigits+1 significant digits
+// that reads to the float t does, t being a number ParseFloat accepts. ParseFloat
+// keeps 800 digits and loses the place of the point when more stand before it, and
+// it stops reading an exponent past 10000; here the digits are counted, whatever
+// their number, and the point's place and the exponent are one sum.
+func shortFloatText(t string) string {
+	mantissa, exponent := t, int64(0)
+	if at := strings.IndexAny(t, "eE"); at >= 0 {
+		// Past int64 it is the nearest bound, and past any text's length either way.
+		exponent, _ = strconv.ParseInt(t[at+1:], 10, 64)
+		exponent = min(max(exponent, math.MinInt64/2), math.MaxInt64/2)
+		mantissa = t[:at]
+	}
+	sign := ""
+	if mantissa[0] == '-' {
+		sign = "-"
+	}
+	digits := make([]byte, 0, floatDigits+1)
+	point, rest := false, false
+	// t is 0.<digits> times ten to the exponent.
+	for _, b := range []byte(strings.TrimLeft(mantissa, "+-")) {
+		switch {
+		case b == '.':
+			point = true
+			continue
+		case b == '0' && len(digits) == 0:
+			if point {
+				exponent--
+			}
+			continue
+		case len(digits) < floatDigits:
+			digits = append(digits, b)
+		case b != '0':
+			rest = true
+		}
+		if !point {
+			exponent++
+		}
+	}
+	if rest {
+		digits = append(digits, '1')
+	}
+	return sign + "0." + string(digits) + "e" + strconv.FormatInt(exponent, 10)
 }
 
 // floatToInt truncates a finite float inside the int32 band toward zero; any
@@ -666,7 +724,7 @@ func castCell(ty string, c Cell) (Cell, *EvalError) {
 			}
 			return Cell{}, evalErr(TypeError, "cannot cast '"+s+"' to timestamp: not a canonical instant of its unit")
 		}
-		return Cell{}, evalErr(TypeError, "cannot cast to "+ty)
+		return Cell{}, evalErr(TypeError, "cannot cast to timestamp")
 	case TypeDecimal:
 		// An int is exactly a decimal; a string is read by the decimal grammar; a
 		// FLOAT is the one place an approximation enters a decimal — its shortest
@@ -1082,21 +1140,21 @@ func applyScalar(fn string, args []Cell) (Cell, *EvalError) {
 			return Null, nil
 		}
 		if part.Kind == TypeString && (val.Kind == TypeString || val.Kind == TypeDate || val.Kind == TypeTimestamp) {
-			ds := val.Value.(string)
+			ds, name := val.Value.(string), part.Value.(string)
 			spans := map[string][2]int{"year": {0, 4}, "month": {5, 2}, "day": {8, 2}}
-			span, ok := spans[part.Value.(string)]
+			span, ok := spans[name]
 			if !ok {
-				return Cell{}, evalErr(TypeError, "datePart: unknown part '"+part.Value.(string)+"'")
+				return Cell{}, evalErr(TypeError, "datePart: unknown part '"+name+"'")
 			}
 			lo, ln := span[0], span[1]
 			units := utf16Units(ds)
 			if len(units) < lo+ln {
-				return Cell{}, evalErr(TypeError, "datePart: too short")
+				return Cell{}, evalErr(TypeError, "datePart: '"+ds+"' too short for "+name)
 			}
 			i := int64(0)
 			for _, u := range units[lo : lo+ln] {
 				if u < '0' || u > '9' {
-					return Cell{}, evalErr(TypeError, "datePart: unparseable component")
+					return Cell{}, evalErr(TypeError, "datePart: unparseable component in '"+ds+"'")
 				}
 				i = i*10 + int64(u-'0')
 			}

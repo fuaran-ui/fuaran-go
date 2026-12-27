@@ -3,6 +3,9 @@ package dataframe
 import (
 	"fmt"
 	"math"
+	"math/big"
+	"math/rand/v2"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -600,7 +603,7 @@ func TestCastsAnswerAsTheReference(t *testing.T) {
 		{TypeBool, CellStr("true"), TypeError, "cannot cast to bool"},
 		{TypeDate, CellInt(1), TypeError, "cannot cast to date"},
 		{TypeTimestamp, CellDate("2026-12-25"), TypeError, "cannot cast to timestamp"},
-		{TypeTimestampMs, CellInt(1), TypeError, "cannot cast to timestamp_ms"},
+		{TypeTimestampMs, CellInt(1), TypeError, "cannot cast to timestamp"},
 		{TypeDecimal, CellStr("1e3x"), TypeError, "cannot cast '1e3x' to decimal"},
 		{TypeDecimal, CellFloat(math.Inf(1)), TypeError, "cannot cast a non-finite float to decimal"},
 	} {
@@ -708,7 +711,7 @@ func TestCastsAnswerAsTheReference(t *testing.T) {
 	answers(name, e, CellInt(2026))
 	for _, s := range []string{" 202-12-25", "1_00-12-25", "\u00a0202-12-25", "202\x00-12-25"} {
 		name, e := part("year", s)
-		refused(name, e, TypeError, "datePart: unparseable component")
+		refused(name, e, TypeError, "datePart: unparseable component in '"+s+"'")
 	}
 }
 
@@ -779,21 +782,28 @@ func TestDateTextIsReadAsTheReference(t *testing.T) {
 		name, e := apply("datePart", CellStr(c.part), CellStr(c.text))
 		answers(name, e, CellInt(c.want))
 	}
-	for _, c := range []struct{ part, text, detail string }{
-		{"year", "202\u00e9-12-25", "datePart: unparseable component"},
-		{"month", "2026-1\u65e5-25", "datePart: unparseable component"},
+	for _, c := range []struct {
+		part, text string
+		tooShort   bool
+	}{
+		{"year", "202\u00e9-12-25", false},
+		{"month", "2026-1\u65e5-25", false},
 		// The slice cuts a surrogate pair: at its end, and at its start.
-		{"year", "202\U0001f600-12-25", "datePart: unparseable component"},
-		{"day", "2026-12-2\U0001f600", "datePart: unparseable component"},
-		{"day", "2026-12\U0001f60025", "datePart: unparseable component"},
-		{"year", "\U0001f600\U0001f600", "datePart: unparseable component"},
+		{"year", "202\U0001f600-12-25", false},
+		{"day", "2026-12-2\U0001f600", false},
+		{"day", "2026-12\U0001f60025", false},
+		{"year", "\U0001f600\U0001f600", false},
 		// Enough bytes that are fewer units than the part ends at.
-		{"year", "\u65e52", "datePart: too short"},
-		{"month", "2026\u00e91", "datePart: too short"},
-		{"day", "2026-12\u00e92", "datePart: too short"},
+		{"year", "\u65e52", true},
+		{"month", "2026\u00e91", true},
+		{"day", "2026-12\u00e92", true},
 	} {
 		name, e := apply("datePart", CellStr(c.part), CellStr(c.text))
-		refused(name, e, TypeError, c.detail)
+		detail := "datePart: unparseable component in '" + c.text + "'"
+		if c.tooShort {
+			detail = "datePart: '" + c.text + "' too short for " + c.part
+		}
+		refused(name, e, TypeError, detail)
 	}
 }
 
@@ -862,7 +872,7 @@ func TestTextIsCountedAndCutAsTheReference(t *testing.T) {
 		{"day", "2026-12-5 "}, {"month", "2026-0\u0665-07"}, {"month", "\u00e92026-12-25"},
 	} {
 		name, e := apply("datePart", CellStr(c[0]), CellStr(c[1]))
-		refused(name, e, TypeError, "datePart: unparseable component")
+		refused(name, e, TypeError, "datePart: unparseable component in '"+c[1]+"'")
 	}
 	for _, c := range []struct {
 		part string
@@ -876,5 +886,79 @@ func TestTextIsCountedAndCutAsTheReference(t *testing.T) {
 	} {
 		name, e := apply("datePart", CellStr(c.part), c.date)
 		answers(name, e, CellInt(c.want))
+	}
+}
+
+// Phase 3277: a text of any length reads to the nearest float, a digit past the
+// eight hundredth counted where it decides which that is.
+func TestLongTextIsReadToItsValue(t *testing.T) {
+	zeros := func(n int) string { return strings.Repeat("0", n) }
+	// The midpoint of 1 and the float above it, and of that float and the next.
+	low, high := "100000000000000011102230246251565404236316680908203125", "100000000000000033306690738754696212708950042724609375"
+	above, next := math.Nextafter(1, 2), math.Nextafter(math.Nextafter(1, 2), 2)
+	for name, c := range map[string]struct {
+		text string
+		want float64
+	}{
+		"1, 5000 zeros, e-5000":            {"1" + zeros(5000) + "e-5000", 1},
+		"801 digits, a tenth of the value": {"1" + zeros(800) + "e-800", 1},
+		"past an exponent of 10000":        {"1" + zeros(200000) + "e-200000", 1},
+		"a point and an exponent":          {"0." + zeros(200000) + "1e200001", 1},
+		"negative":                         {"-25" + zeros(900) + ".5e-901", -2.5},
+		"at a midpoint, to even":           {low + zeros(900) + "e-953", 1},
+		"just above it":                    {low + zeros(900) + "1e-954", above},
+		"just below it":                    {low[:53] + "4" + strings.Repeat("9", 900) + "e-953", 1},
+		"at the next midpoint, to even":    {high + zeros(900) + "e-953", next},
+		"just below that":                  {high[:53] + "4" + strings.Repeat("9", 900) + "e-953", above},
+		"an infinity past the range":       {"1" + zeros(900) + "e-500", math.Inf(1)},
+		"zero below it":                    {"-1" + zeros(900) + "e-1300", math.Copysign(0, -1)},
+		"every digit zero":                 {zeros(900) + "." + zeros(900) + "e99999999999999999999", 0},
+		"an exponent past int64":           {"1" + zeros(900) + "e-99999999999999999999", 0},
+		"white space around it":            {" 1" + zeros(900) + "e-900\n", 1},
+	} {
+		if got, ok := textToFloat(c.text); !ok || math.Float64bits(got) != math.Float64bits(c.want) {
+			t.Errorf("%s = %v, %v; want %v", name, got, ok, c.want)
+		}
+	}
+	for _, s := range []string{zeros(900) + "e", "1" + zeros(900) + "e-", "1." + zeros(900) + ".5", strings.Repeat("+", 900)} {
+		if got, ok := textToFloat(s); ok {
+			t.Errorf("a %d-character text that is no number = %v", len(s), got)
+		}
+	}
+
+	// Drawn texts, against exact arithmetic.
+	draw := rand.New(rand.NewPCG(3277, 0))
+	for range 500 {
+		digits := make([]byte, 801+draw.IntN(1500))
+		for i := range digits {
+			digits[i] = byte('0' + draw.IntN(10)*draw.IntN(2))
+		}
+		at := draw.IntN(len(digits) + 1)
+		text := string(digits[:at]) + "." + string(digits[at:]) + "e" + strconv.Itoa(draw.IntN(660)-330-at)
+		exact, ok := new(big.Rat).SetString(text)
+		if !ok {
+			t.Fatalf("%q is no number", text)
+		}
+		want, _ := exact.Float64()
+		if got, ok := textToFloat(text); !ok || got != want {
+			t.Errorf("%q = %v, %v; want %v", text, got, ok, want)
+		}
+	}
+}
+
+// Phase 3277: a float that is not finite is written as its token, the quote marks
+// part of the text, wherever a cell becomes text.
+func TestNonFiniteFloatIsWrittenAsItsToken(t *testing.T) {
+	refused, answers := exprChecks(t)
+	for _, c := range []struct {
+		f    float64
+		want string
+	}{{math.NaN(), `"NaN"`}, {math.Inf(1), `"Infinity"`}, {math.Inf(-1), `"-Infinity"`}} {
+		lit := Lit{Cell: CellFloat(c.f)}
+		answers("cast "+c.want, Cast{Type: TypeString, Expr: lit}, CellStr(c.want))
+		answers("concat "+c.want, ApplyFn{Fn: "concat", Args: []ColExpr{Lit{Cell: CellStr("a")}, lit, Lit{Cell: CellFloat(1.5)}}}, CellStr("a"+c.want+"1.5"))
+		for _, ty := range []string{TypeTimestamp, TypeTimestampMs, TypeTimestampUs, TypeTimestampNs} {
+			refused("cast "+c.want+" to "+ty, Cast{Type: ty, Expr: lit}, TypeError, "cannot cast to timestamp")
+		}
 	}
 }
