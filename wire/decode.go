@@ -2649,15 +2649,6 @@ func decodeRecordOrdinal(w *walkState, raw any, path string, r *idl.Record) Valu
 	return s.build("")
 }
 
-func decodeDrawPointArray(w *walkState, raw any, path string) Value {
-	arr := expectArray(raw, path)
-	out := make(Arr, len(arr))
-	for i, item := range arr {
-		out[i] = decodeDrawPoint(w, item, path+"["+strconv.Itoa(i)+"]")
-	}
-	return out
-}
-
 // decodeDrawStyle — every field optional, emitted only when present (byte-exact
 // {} for an unstyled shape). fill/opacity/stroke/strokeWidth are Bindings; the
 // text-only fields (Label) are bare enum / number / string; markId (Phase 642)
@@ -2696,15 +2687,6 @@ func decodeCaseOrdinal(w *walkState, obj map[string]any, path string, u *idl.Uni
 	s := newCaseSpec(w, obj, path, u, tag)
 	s.readRowsOrdinal()
 	return s.build(tag)
-}
-
-func decodeCurveCommandArray(w *walkState, raw any, path string) Value {
-	arr := expectArray(raw, path)
-	out := make(Arr, len(arr))
-	for i, item := range arr {
-		out[i] = decodeCurveCommand(w, item, path+"["+strconv.Itoa(i)+"]")
-	}
-	return out
 }
 
 func decodeShape(w *walkState, raw any, path string) Value {

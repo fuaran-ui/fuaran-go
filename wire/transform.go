@@ -20,9 +20,6 @@ import (
 // violation surfaces as WRONG_TYPE at the enclosing `source` / `pipeline`
 // path, mirroring the reference host's core-error mapping.
 
-// computeFail carries a compute-shape failure to the enclosing slot's path.
-type computeFail struct{ msg string }
-
 func cfail(format string, args ...any) {
 	panic(decodeFailure{&DecodeError{Code: CodeWrongType, Path: "", Message: fmt.Sprintf(format, args...)}})
 }
