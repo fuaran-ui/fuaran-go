@@ -170,8 +170,12 @@ another host's generator: the toolchain ships coverage guidance and a port would
   workflow change was needed and the CI quarantine patterns do not touch it.
 - **The long run + its machine-readable record:** `FUARAN_FUZZ_LONG=1 FUARAN_FUZZ_ITERATIONS=250000
   FUARAN_FUZZ_EVIDENCE=<file> go test ./wire -run TestDecoderFuzz -timeout 90m`.
-- **The go-red self-test is permanent, and so is its inverse** — five mutants, one per invariant,
-  each asserted to be PARTIAL.
+- **The go-red self-test is permanent, and so is its inverse** — one mutant per way to
+  fail, each asserted to be PARTIAL.
+- **A time breach is confirmed before it is reported.** An input over the limit is run again beside a
+  yardstick (the standard library parsing a fixed document) and judged on its fastest run, so load is
+  not reported as a slow decoder. A hang is reported, then ends the test process: Go cannot stop the
+  goroutine.
 - **The allocation invariant is measured, not proxied, where it bites.**
   `TestDecoderFuzzAllocationBudget` reads `runtime.MemStats` over the pathological family;
   `ReadMemStats` stops the world, so the main stream carries the cheap output-amplification proxy

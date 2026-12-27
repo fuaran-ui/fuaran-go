@@ -27,7 +27,9 @@ package wire
 //     panic is a counterexample. (`recoverDecode` already converts the decoder's
 //     own panics; this harness is what proves it, and it also covers the encode
 //     half of the round trip, which has no such guard.)
-//  2. Termination   — it returns inside a time budget.
+//  2. Termination   — it returns, and inside a time budget. A breach is timed
+//     again beside a yardstick before it is believed (fuzzCheck), so a busy
+//     machine is not reported as a slow decoder.
 //  3. Bounded work  — see TestDecoderFuzzAllocationBudget, which measures
 //     allocated bytes directly. The main stream carries the cheap proxy (output
 //     amplification); the allocation measurement stops the world and is spent
@@ -44,12 +46,15 @@ package wire
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -678,12 +683,25 @@ type fuzzVerdict struct {
 	detail string
 }
 
+// The two verdicts that cost time to reach, and so can end a run early.
+const (
+	fuzzTimedOut = "timed-out"
+	fuzzHung     = "hung"
+)
+
 func (v fuzzVerdict) isCounterexample() bool {
 	return v.kind != "rejected" && v.kind != "clean"
 }
 
 type fuzzBudgets struct {
-	softTimeMs               float64
+	// The most a decode may cost. It is only enough to raise a suspicion: see
+	// fuzzCheck for what turns one into a verdict.
+	softTimeMs float64
+	// On a machine too slow or too busy to do the yardstick's work in
+	// softTimeMs/yardstickFactor, the limit is yardstickFactor yardsticks.
+	yardstickFactor float64
+	yardstickMs     func() float64
+
 	amplificationFloorChars  int
 	maxAmplification         int
 	allocationFloorBytes     uint64
@@ -692,6 +710,8 @@ type fuzzBudgets struct {
 
 var fuzzDefaultBudgets = fuzzBudgets{
 	softTimeMs:              3000,
+	yardstickFactor:         30,
+	yardstickMs:             fuzzYardstickMs,
 	amplificationFloorChars: 64 * 1024,
 	maxAmplification:        64,
 	// Used only by TestDecoderFuzzAllocationBudget. A floor plus a per-character
@@ -702,39 +722,135 @@ var fuzzDefaultBudgets = fuzzBudgets{
 	allocationBytesPerCharIn: 512,
 }
 
+// fuzzYardstickDoc is a well-formed document larger than any payload the
+// generator makes, so parsing it is a generous stand-in for one honest decode.
+var fuzzYardstickDoc = sync.OnceValue(func() []byte {
+	return []byte("[" + strings.Repeat(fuzzBuiltinSeeds[0]+",", 40000) + "null]")
+})
+
+// fuzzYardstickMs times the standard library parsing fuzzYardstickDoc: work of
+// the same sort as a decode, that no change to the decoder can slow down.
+func fuzzYardstickMs() float64 {
+	doc := fuzzYardstickDoc()
+	started := time.Now()
+	var parsed any
+	if err := json.Unmarshal(doc, &parsed); err != nil {
+		panic("the yardstick document does not parse: " + err.Error())
+	}
+	return fuzzMsSince(started)
+}
+
+func fuzzMsSince(started time.Time) float64 {
+	return float64(time.Since(started).Microseconds()) / 1000.0
+}
+
 type fuzzMeasured struct {
 	verdict        fuzzVerdict
 	elapsedMs      float64
 	canonicalChars int
+	// The first run broke the time limit and a later one kept it.
+	pauseCleared bool
 }
 
-// fuzzCheck runs one input through one subject and judges it against every
-// invariant. Every panic is recovered HERE and nowhere else, which is what makes
-// "no panic escapes" a measured property rather than a hope.
-func fuzzCheck(subject fuzzSubject, budgets fuzzBudgets, input string) (m fuzzMeasured) {
+// fuzzAttempt is one timed run of a subject.
+type fuzzAttempt struct {
+	result    fuzzSubjectResult
+	escaped   *fuzzVerdict // the panic that ended the run, if one did
+	returned  bool
+	elapsedMs float64
+}
+
+func (a fuzzAttempt) overran(limitMs float64) bool {
+	return a.escaped == nil && (!a.returned || a.elapsedMs > limitMs)
+}
+
+// fuzzRunOnce runs a subject to its end, however long that is. Every panic is
+// recovered HERE and nowhere else, which is what makes "no panic escapes" a
+// measured property rather than a hope.
+func fuzzRunOnce(subject fuzzSubject, input string) (a fuzzAttempt) {
 	started := time.Now()
 	defer func() {
+		a.returned, a.elapsedMs = true, fuzzMsSince(started)
 		if rec := recover(); rec != nil {
-			m = fuzzMeasured{
-				verdict: fuzzVerdict{
-					kind:   fmt.Sprintf("escaped-%T", rec),
-					detail: fmt.Sprint(rec),
-				},
-				elapsedMs: float64(time.Since(started).Microseconds()) / 1000.0,
-			}
+			a.escaped = &fuzzVerdict{kind: fmt.Sprintf("escaped-%T", rec), detail: fmt.Sprint(rec)}
 		}
 	}()
+	a.result = subject.run(input)
+	return a
+}
 
-	result := subject.run(input)
-	elapsed := float64(time.Since(started).Microseconds()) / 1000.0
+// fuzzTry runs a subject on its own goroutine and stops waiting after waitMs.
+// Go cannot stop a goroutine, so an abandoned run keeps its core until the
+// process ends; whoever is told of a hang must not carry on for long.
+func fuzzTry(subject fuzzSubject, input string, waitMs float64) fuzzAttempt {
+	done := make(chan fuzzAttempt, 1)
+	go func() { done <- fuzzRunOnce(subject, input) }()
+	timer := time.NewTimer(time.Duration(waitMs * float64(time.Millisecond)))
+	defer timer.Stop()
+	select {
+	case a := <-done:
+		return a
+	case <-timer.C:
+		return fuzzAttempt{elapsedMs: waitMs}
+	}
+}
 
+// fuzzMaxAttempts is how often an input must break the time limit, with no run
+// keeping it, before the limit is called broken.
+const fuzzMaxAttempts = 5
+
+// fuzzCheck runs one input through one subject and judges it against every
+// invariant.
+//
+// One long run proves nothing about the decoder: a loaded machine can hold a
+// one-millisecond decode for seconds. So a run over the limit is only a
+// suspicion. The input is run again, up to fuzzMaxAttempts in all, and judged on
+// its fastest run: a pause has to hit every one of them to matter, while a real
+// blow-up or hang comes back each time. Load that never lets up slows every run,
+// so the yardstick is timed beside each one and the limit is never less than
+// yardstickFactor times the fastest yardstick. A quiet machine keeps the plain
+// softTimeMs.
+func fuzzCheck(subject fuzzSubject, budgets fuzzBudgets, input string) fuzzMeasured {
+	// Waiting for twice the limit leaves room to say how slow a slow decode was.
+	const patience = 2
+	limit, yardstick := budgets.softTimeMs, math.Inf(1)
+	best := fuzzTry(subject, input, patience*limit)
+	suspected := best.overran(limit)
+	attempts := 1
+	for best.overran(limit) && attempts < fuzzMaxAttempts {
+		yardstick = min(yardstick, budgets.yardstickMs())
+		limit = max(budgets.softTimeMs, budgets.yardstickFactor*yardstick)
+		next := fuzzTry(subject, input, patience*limit)
+		attempts++
+		if next.returned && (!best.returned || next.escaped != nil || next.elapsedMs < best.elapsedMs) {
+			best = next
+		}
+	}
+
+	m := fuzzJudge(budgets, input, best, limit, attempts)
+	m.elapsedMs = best.elapsedMs
+	m.pauseCleared = suspected && !best.overran(limit)
+	return m
+}
+
+// fuzzJudge turns an input's best attempt into a verdict.
+func fuzzJudge(budgets fuzzBudgets, input string, best fuzzAttempt, limitMs float64, attempts int) fuzzMeasured {
+	if best.escaped != nil {
+		return fuzzMeasured{verdict: *best.escaped}
+	}
+	if !best.returned {
+		return fuzzMeasured{verdict: fuzzVerdict{fuzzHung, fmt.Sprintf(
+			"none of %d decodes returned; the last was given %.0f ms", attempts, best.elapsedMs)}}
+	}
 	// Order matters: an input that both ran long AND over-amplified is reported
 	// as the time breach, because that is the one an operator has to act on first.
-	if elapsed > budgets.softTimeMs {
-		return fuzzMeasured{fuzzVerdict{"timed-out", fmt.Sprintf("decode returned only after %.0f ms", elapsed)}, elapsed, 0}
+	if best.overran(limitMs) {
+		return fuzzMeasured{verdict: fuzzVerdict{fuzzTimedOut, fmt.Sprintf(
+			"the fastest of %d decodes took %.0f ms, limit %.0f ms", attempts, best.elapsedMs, limitMs)}}
 	}
+	result := best.result
 	if result.refusedCode != "" {
-		return fuzzMeasured{fuzzVerdict{"rejected", result.refusedCode}, elapsed, 0}
+		return fuzzMeasured{verdict: fuzzVerdict{"rejected", result.refusedCode}}
 	}
 
 	budget := budgets.maxAmplification * len(input)
@@ -743,17 +859,17 @@ func fuzzCheck(subject fuzzSubject, budgets fuzzBudgets, input string) (m fuzzMe
 	}
 	if len(result.canonical) > budget {
 		detail := fmt.Sprintf("canonical form is %d chars, budget %d", len(result.canonical), budget)
-		return fuzzMeasured{fuzzVerdict{"over-amplified", detail}, elapsed, len(result.canonical)}
+		return fuzzMeasured{verdict: fuzzVerdict{"over-amplified", detail}, canonicalChars: len(result.canonical)}
 	}
 	if result.reDecodedCode != "" {
 		detail := "the decoder's own output re-decodes as " + result.reDecodedCode
-		return fuzzMeasured{fuzzVerdict{"canonical-refused", detail}, elapsed, len(result.canonical)}
+		return fuzzMeasured{verdict: fuzzVerdict{"canonical-refused", detail}, canonicalChars: len(result.canonical)}
 	}
 	if result.canonical != result.reDecoded {
 		detail := fmt.Sprintf("first canonical form %d chars, second %d", len(result.canonical), len(result.reDecoded))
-		return fuzzMeasured{fuzzVerdict{"fixed-point-broken", detail}, elapsed, len(result.canonical)}
+		return fuzzMeasured{verdict: fuzzVerdict{"fixed-point-broken", detail}, canonicalChars: len(result.canonical)}
 	}
-	return fuzzMeasured{fuzzVerdict{kind: "clean"}, elapsed, len(result.canonical)}
+	return fuzzMeasured{verdict: fuzzVerdict{kind: "clean"}, canonicalChars: len(result.canonical)}
 }
 
 // ─── The run ────────────────────────────────────────────────────────────────
@@ -798,12 +914,12 @@ type fuzzRunStats struct {
 	Counterexamples           int            `json:"counterexamples"`
 	GeneratedAt               string         `json:"generatedAt"`
 
-	finds []fuzzCounterexample
+	finds         []fuzzCounterexample
+	pausesCleared int
+	// Why the run ended before its last iteration; "" when it did not.
+	cutShort string
 }
 
-// fuzzRun drives iterations generated inputs through every subject. subjects is
-// a parameter precisely so the go-red self-test drives the IDENTICAL machinery
-// with a broken stand-in: a fuzz harness nobody has ever seen fail is decoration.
 // fuzzVerdictClass is the coarse class a minimisation holds steady. It
 // deliberately drops the payload-specific detail: a smaller input that fails the
 // same WAY is the reduction we want, and demanding byte-identical detail would
@@ -898,6 +1014,14 @@ func fuzzPersist(dir string, c fuzzCounterexample, seed uint64, configName strin
 	return base + ".input.txt", nil
 }
 
+// fuzzMaxTimeFinds ends a run whose inputs keep breaking the time limit. Each
+// such find costs many seconds, and a decoder that is slow on everything would
+// otherwise outlast the test binary's own timeout and report nothing.
+const fuzzMaxTimeFinds = 3
+
+// fuzzRun drives iterations generated inputs through every subject. subjects is
+// a parameter precisely so the go-red self-test drives the IDENTICAL machinery
+// with a broken stand-in: a fuzz harness nobody has ever seen fail is decoration.
 func fuzzRun(subjects []fuzzSubject, budgets fuzzBudgets, cfg fuzzConfig, seed uint64, iterations int, seeds, vocab []string, minimiseFinds bool) fuzzRunStats {
 	r := newFuzzRng(seed)
 	started := time.Now()
@@ -912,11 +1036,16 @@ func fuzzRun(subjects []fuzzSubject, budgets fuzzBudgets, cfg fuzzConfig, seed u
 		stats.EntryPoints = append(stats.EntryPoints, s.name)
 	}
 
+	timeFinds := 0
+run:
 	for i := 1; i <= iterations; i++ {
 		g := fuzzGenerate(r, seeds, vocab, cfg, i)
 		for _, subject := range subjects {
 			m := fuzzCheck(subject, budgets, g.payload)
 			stats.Inputs++
+			if m.pauseCleared {
+				stats.pausesCleared++
+			}
 			if m.elapsedMs > stats.MaxDecodeMs {
 				stats.MaxDecodeMs = m.elapsedMs
 			}
@@ -932,7 +1061,8 @@ func fuzzRun(subjects []fuzzSubject, budgets fuzzBudgets, cfg fuzzConfig, seed u
 				stats.Accepted++
 			default:
 				payload := g.payload
-				if minimiseFinds {
+				// Every probe of a hang would abandon more goroutines.
+				if minimiseFinds && m.verdict.kind != fuzzHung {
 					payload = fuzzMinimise(func(candidate string) string {
 						return fuzzVerdictClass(fuzzCheck(subject, budgets, candidate).verdict)
 					}, fuzzVerdictClass(m.verdict), payload)
@@ -941,6 +1071,17 @@ func fuzzRun(subjects []fuzzSubject, budgets fuzzBudgets, cfg fuzzConfig, seed u
 					subject: subject.name, iteration: i, origin: g.origin, verdict: m.verdict, payload: payload,
 					original: len(g.payload),
 				})
+				switch m.verdict.kind {
+				case fuzzHung:
+					stats.cutShort = "a decode hung"
+				case fuzzTimedOut:
+					if timeFinds++; timeFinds == fuzzMaxTimeFinds {
+						stats.cutShort = fmt.Sprintf("%d inputs broke the time limit", timeFinds)
+					}
+				}
+				if stats.cutShort != "" {
+					break run
+				}
 			}
 		}
 		stats.Iterations = i
@@ -967,9 +1108,9 @@ func fuzzSummarise(s fuzzRunStats) string {
 	}
 	return fmt.Sprintf(
 		"%d inputs (%d iterations x %d entry points) in %.1f s — accepted %d, refused [%s], %d counterexamples; "+
-			"max decode %.0f ms; max canonical amplification %.1f x",
+			"max decode %.0f ms (%d pauses not the decoder's); max canonical amplification %.1f x",
 		s.Inputs, s.Iterations, perIteration, s.ElapsedSeconds, s.Accepted, strings.Join(codes, " "),
-		len(s.finds), s.MaxDecodeMs, s.MaxCanonicalAmplification)
+		len(s.finds), s.MaxDecodeMs, s.pausesCleared, s.MaxCanonicalAmplification)
 }
 
 // ─── The gate ───────────────────────────────────────────────────────────────
@@ -1132,6 +1273,19 @@ func TestDecoderFuzz(t *testing.T) {
 		t.Errorf("counterexample — the refusal contract does not hold:\n%s", detail)
 	}
 
+	if stats.cutShort != "" {
+		t.Errorf("the run stopped at iteration %d of %d: %s", stats.Iterations+1, iterations, stats.cutShort)
+		for _, c := range stats.finds {
+			if c.verdict.kind == fuzzHung {
+				// The abandoned decodes still hold their cores, and the tests after this
+				// one call the same decoder. Ending the process is the only way to stop
+				// the first and to keep the others from hanging in turn.
+				panic("the decoder hung on a generated input; the counterexample is in this test's output")
+			}
+		}
+		return
+	}
+
 	// A run that generated nothing would report zero counterexamples and look
 	// identical to a clean one. Pin the work actually done.
 	if stats.Iterations != iterations || stats.Inputs != iterations*len(fuzzRealSubjects) {
@@ -1168,10 +1322,16 @@ func TestDecoderFuzzAllocationBudget(t *testing.T) {
 		if len(payload) == 0 {
 			continue
 		}
+		// Not fuzzCheck inside the measurement: its repeat runs would be counted.
+		for _, subject := range fuzzRealSubjects {
+			if v := fuzzCheck(subject, fuzzDefaultBudgets, payload).verdict; v.kind == fuzzHung {
+				t.Fatalf("%s hung on a %d-character pathological input: %s", subject.name, len(payload), v.detail)
+			}
+		}
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
 		for _, subject := range fuzzRealSubjects {
-			fuzzCheck(subject, fuzzDefaultBudgets, payload)
+			fuzzRunOnce(subject, payload)
 		}
 		runtime.ReadMemStats(&after)
 
@@ -1219,6 +1379,7 @@ func fuzzEveryNth(n int, name string, broken func(string) fuzzSubjectResult) fuz
 var fuzzTightTimeBudget = func() fuzzBudgets {
 	b := fuzzDefaultBudgets
 	b.softTimeMs = 5
+	b.yardstickMs = func() float64 { return 0 }
 	return b
 }()
 
@@ -1237,6 +1398,9 @@ func fuzzMutants() []struct {
 		{fuzzEveryNth(5, "mutant:slow", func(string) fuzzSubjectResult {
 			time.Sleep(time.Duration(fuzzTightTimeBudget.softTimeMs+20) * time.Millisecond)
 			return fuzzSubjectResult{refusedCode: "INVALID_JSON"}
+		}), fuzzTightTimeBudget},
+		{fuzzEveryNth(17, "mutant:hangs", func(string) fuzzSubjectResult {
+			select {}
 		}), fuzzTightTimeBudget},
 		{fuzzEveryNth(7, "mutant:amplifies", func(string) fuzzSubjectResult {
 			return fuzzSubjectResult{canonical: big, reDecoded: big}
@@ -1264,6 +1428,49 @@ func TestDecoderFuzzGoesRedOnABrokenDecoder(t *testing.T) {
 			// The inverse pin, in the same place as the claim it qualifies.
 			if len(stats.finds) >= stats.Inputs {
 				t.Fatalf("%s broke EVERY input — it proves nothing about the harness's discrimination", m.subject.name)
+			}
+		})
+	}
+}
+
+// TestDecoderFuzzTimeVerdictIsTheDecodersOwn holds the time verdict to the
+// decoder's cost rather than the machine's, in both directions.
+func TestDecoderFuzzTimeVerdictIsTheDecodersOwn(t *testing.T) {
+	// Wide enough margins that this test does not itself depend on the load.
+	quiet := fuzzTightTimeBudget
+	quiet.softTimeMs = 100
+	loaded := quiet
+	loaded.yardstickMs = func() float64 { return 100 } // a limit of 3000 ms
+
+	release := make(chan struct{})
+	defer close(release)
+	hang := func() { <-release }
+	pause := func() { time.Sleep(110 * time.Millisecond) }
+
+	for _, c := range []struct {
+		name    string
+		budgets fuzzBudgets
+		badRuns int
+		bad     func()
+		want    string
+		cleared bool
+	}{
+		{"one pause", quiet, 1, pause, "rejected", true},
+		{"one run that never comes back", quiet, 1, hang, "rejected", true},
+		{"every run slow, and the machine as slow", loaded, fuzzMaxAttempts, pause, "rejected", true},
+		{"every run slow on a quiet machine", quiet, fuzzMaxAttempts, pause, fuzzTimedOut, false},
+		{"every run hangs", quiet, fuzzMaxAttempts, hang, fuzzHung, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var runs atomic.Int32
+			m := fuzzCheck(fuzzSubject{name: c.name, run: func(string) fuzzSubjectResult {
+				if int(runs.Add(1)) <= c.badRuns {
+					c.bad()
+				}
+				return fuzzSubjectResult{refusedCode: "INVALID_JSON"}
+			}}, c.budgets, "x")
+			if m.verdict.kind != c.want || m.pauseCleared != c.cleared {
+				t.Fatalf("got %q (%s), pause cleared %v; want %q, %v", m.verdict.kind, m.verdict.detail, m.pauseCleared, c.want, c.cleared)
 			}
 		})
 	}
