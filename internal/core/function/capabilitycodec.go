@@ -278,6 +278,15 @@ func numField(obj map[string]any, name string) (float64, error) {
 	return f, nil
 }
 
+// boundField reads one end of a range. An intRange and a stringLen have 32-bit ends.
+func boundField(space map[string]any, tag, name string) (float64, error) {
+	f, err := numField(space, name)
+	if err == nil && tag != "floatRange" && numtext.OutsideInt32(f) {
+		return 0, errors.New("field is not a 32-bit integer: " + name)
+	}
+	return f, err
+}
+
 func decodeSpaceDecl(el map[string]any) (*Space, error) {
 	tag, err := strField(el, "$type")
 	if err != nil {
@@ -285,11 +294,11 @@ func decodeSpaceDecl(el map[string]any) (*Space, error) {
 	}
 	switch tag {
 	case "intRange", "floatRange", "stringLen":
-		lo, err := numField(el, "min")
+		lo, err := boundField(el, tag, "min")
 		if err != nil {
 			return nil, err
 		}
-		hi, err := numField(el, "max")
+		hi, err := boundField(el, tag, "max")
 		if err != nil {
 			return nil, err
 		}

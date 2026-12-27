@@ -42,7 +42,7 @@ func isWholeInt32(v any) bool {
 	if !ok {
 		return false
 	}
-	return f == math.Floor(f) && f >= math.MinInt32 && f <= math.MaxInt32
+	return f == math.Floor(f) && !numtext.OutsideInt32(f)
 }
 
 // strictKeys rejects any key on obj not in declared, first offender in Ordinal
@@ -93,6 +93,15 @@ func decodeSpace(raw any, path string) (Space, *wire.DecodeError) {
 		}
 		if !ok2 {
 			return Space{}, fail(wire.CodeMissingField, path+".max", "missing/invalid 'max'")
+		}
+		if tag != "floatRange" {
+			// An intRange and a stringLen have 32-bit ends.
+			if numtext.OutsideInt32(minV) {
+				return Space{}, fail(wire.CodeWrongType, path+".min", "'min' must be a 32-bit integer")
+			}
+			if numtext.OutsideInt32(maxV) {
+				return Space{}, fail(wire.CodeWrongType, path+".max", "'max' must be a 32-bit integer")
+			}
 		}
 		if minV > maxV {
 			return Space{}, fail(wire.CodeWrongType, path, "min must be <= max")

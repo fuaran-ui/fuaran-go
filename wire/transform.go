@@ -155,11 +155,11 @@ func cNumber(raw any, ctx string) Value {
 }
 
 func cInt(raw any, ctx string) Value {
-	n, ok := raw.(json.Number)
-	if !ok || !isIntegerLiteral(string(n)) {
+	i, ok := coredf.Int32Token(raw)
+	if !ok {
 		cfail("%s: expected int", ctx)
 	}
-	return cNumber(raw, ctx)
+	return Int(i)
 }
 
 func tagged(tag string, fields map[string]Value) Obj { return Obj{Tag: tag, Fields: fields} }
@@ -719,8 +719,10 @@ func decodeComputeStep(raw any) Value {
 			case bool:
 				cell = tagged("Bool", map[string]Value{"value": Bool(t)})
 			case json.Number:
-				if isIntegerLiteral(string(t)) {
-					cell = tagged("Int", map[string]Value{"value": numberValue(t)})
+				// The value declares no type: a whole number outside int32 is a
+				// Float, as it is in an inferred column.
+				if i, ok := coredf.Int32Token(t); ok {
+					cell = tagged("Int", map[string]Value{"value": Int(i)})
 				} else {
 					cell = tagged("Float", map[string]Value{"value": numberValue(t)})
 				}

@@ -82,3 +82,45 @@ func TestLongNumberReadsToItsValue(t *testing.T) {
 		t.Error("an answer of 1e400, spelt long, is read")
 	}
 }
+
+// Phase 3286: the bounds of an intRange and of a stringLen, and timeoutMs, are 32-bit
+// integers, and one outside that range is refused. A floatRange keeps it.
+func TestANumberOutsideInt32IsRefused(t *testing.T) {
+	doc := func(space, timeout string) string {
+		return `{"$elicitation":"1","contract":{"fields":[{"name":"a","nodeId":"m","required":false,"space":` + space +
+			`,"stateKey":"a"}]},"id":"e","timeoutMs":` + timeout +
+			`,"tree":{"id":"m","kind":{"$type":"Metric","label":"L","value":{"$type":"Static","value":1}}}}`
+	}
+	bounds := func(kind, lo, hi string) string {
+		return `{"$type":"` + kind + `","max":` + hi + `,"min":` + lo + `}`
+	}
+	const lowest, highest = "-2147483648", "2147483647"
+	for _, text := range []string{
+		doc(bounds("intRange", lowest, highest), highest),
+		doc(bounds("stringLen", lowest, highest), "1"),
+		doc(bounds("floatRange", "-2147483649", "2147483648"), "1"),
+	} {
+		e, err := DecodeElicitation(text)
+		if err != nil {
+			t.Errorf("%s refused: %v", text, err)
+			continue
+		}
+		if got, err := EncodeElicitation(e); err != nil || got != text {
+			t.Errorf("encodes as %s, %v; want %s", got, err, text)
+		}
+	}
+	const space = "$.contract.fields[0].space"
+	for _, c := range []struct{ text, path string }{
+		{doc(bounds("intRange", "0", "2147483648"), "1"), space + ".max"},
+		{doc(bounds("intRange", "-2147483649", "0"), "1"), space + ".min"},
+		{doc(bounds("stringLen", "0", "2147483648"), "1"), space + ".max"},
+		{doc(bounds("stringLen", "-2147483649", "0"), "1"), space + ".min"},
+		{doc(bounds("intRange", "0", "1"), "2147483648"), "$.timeoutMs"},
+	} {
+		_, err := DecodeElicitation(c.text)
+		var refused *wire.DecodeError
+		if !errors.As(err, &refused) || refused.Code != wire.CodeWrongType || refused.Path != c.path {
+			t.Errorf("%s answers %v; want %s at %s", c.text, err, wire.CodeWrongType, c.path)
+		}
+	}
+}

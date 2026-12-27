@@ -30,10 +30,22 @@ func isIntToken(n json.Number) bool { return !strings.ContainsAny(string(n), ".e
 // integer-slot rule), read by value rather than spelling — or ok=false.
 func Int32Value(n json.Number) (int32, bool) {
 	f, err := numtext.ParseFloat(string(n))
-	if err != nil || f != math.Floor(f) || f < math.MinInt32 || f > math.MaxInt32 {
+	if err != nil || f != math.Floor(f) || numtext.OutsideInt32(f) {
 		return 0, false
 	}
 	return int32(f), true
+}
+
+// Int32Token is the value of an integer token (no point, no exponent) inside the
+// signed 32-bit range, or ok=false. It reads by spelling where Int32Value reads by
+// value: a literal, a row limit and an op's index refuse 10.0, an int column does not.
+func Int32Token(v any) (int64, bool) {
+	n, ok := v.(json.Number)
+	if !ok {
+		return 0, false
+	}
+	i, err := strconv.ParseInt(string(n), 10, 32)
+	return i, err == nil
 }
 
 func field(obj any, key string) (any, *ColumnError) {
@@ -656,8 +668,7 @@ func decodeCellLiteral(el any) (Cell, *ColumnError) {
 	v := m["value"]
 	switch tag {
 	case "Int":
-		if n, ok := v.(json.Number); ok && isIntToken(n) {
-			i, _ := n.Int64()
+		if i, ok := Int32Token(v); ok {
 			return CellInt(i), nil
 		}
 	case "Float":
@@ -682,17 +693,14 @@ func decodeCellLiteral(el any) (Cell, *ColumnError) {
 			return CellTimestamp(s), nil
 		}
 	case "Decimal":
-		// Decimal text, canonicalised on read; an exact integer token is read too,
-		// and anything else — a fractional number token included — is refused.
-		switch t := v.(type) {
-		case string:
-			if c, ok := CellDecimal(t); ok {
+		// Decimal text, canonicalised on read; an integer token inside int32 is read
+		// too, and any other number token is refused.
+		if s, ok := v.(string); ok {
+			if c, ok := CellDecimal(s); ok {
 				return c, nil
 			}
-		case json.Number:
-			if text, ok := exactWholeToken(t); ok && isIntToken(t) {
-				return Cell{Kind: TypeDecimal, Value: text}, nil
-			}
+		} else if i, ok := Int32Token(v); ok {
+			return Cell{Kind: TypeDecimal, Value: strconv.FormatInt(i, 10)}, nil
 		}
 	}
 	return Cell{}, cerr(TypeMismatch, "lit: bad value for "+tag)
@@ -1048,8 +1056,8 @@ func decodeRounding(el any) (Rounding, *ColumnError) {
 		}
 		return Rounding{ScaleParam: name, Mode: mode}, nil
 	}
-	n, ok := intToken(sv)
-	if !ok || n < math.MinInt32 || n > math.MaxInt32 {
+	n, ok := Int32Token(sv)
+	if !ok {
 		return Rounding{}, cerr(MalformedShape, "rounding scale: expected int")
 	}
 	return Rounding{Scale: int(n), Mode: mode}, nil
@@ -1301,8 +1309,9 @@ func DecodeTransform(el any) (Transform, *ColumnError) {
 			case bool:
 				cell = CellBool(t)
 			case json.Number:
-				if isIntToken(t) {
-					i, _ := t.Int64()
+				// The value declares no type: a whole number outside int32 is a
+				// Float, as it is in an inferred column.
+				if i, ok := Int32Token(t); ok {
 					cell = CellInt(i)
 				} else {
 					f, _ := numtext.ParseFloat(string(t))
@@ -1502,13 +1511,13 @@ func DecodeTransform(el any) (Transform, *ColumnError) {
 		if e != nil {
 			return nil, e
 		}
-		n, ok := intToken(nV)
+		n, ok := Int32Token(nV)
 		if !ok {
 			return nil, cerr(MalformedShape, "limit: expected ints")
 		}
 		off := int64(0)
 		if offV, hasOff := tryF(el, "offset"); hasOff {
-			o, ok := intToken(offV)
+			o, ok := Int32Token(offV)
 			if !ok {
 				return nil, cerr(MalformedShape, "limit: expected ints")
 			}
@@ -1543,14 +1552,6 @@ func DecodeTransform(el any) (Transform, *ColumnError) {
 }
 
 func str(v any) string { s, _ := v.(string); return s }
-
-func intToken(v any) (int64, bool) {
-	if n, ok := v.(json.Number); ok && isIntToken(n) {
-		i, _ := n.Int64()
-		return i, true
-	}
-	return 0, false
-}
 
 // DecodePipelineParsed decodes an ordered pipeline from an already-parsed JSON
 // value. Parsing the text under the host's wire limits happens before the

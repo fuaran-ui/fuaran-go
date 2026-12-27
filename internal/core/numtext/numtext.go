@@ -33,6 +33,10 @@ func ParseFloat(text string) (float64, error) {
 	return strconv.ParseFloat(shortFloatText(text), 64)
 }
 
+// OutsideInt32 is whether a number lies past either end of the signed 32-bit range, so
+// that a slot typed as an integer cannot hold it.
+func OutsideInt32(f float64) bool { return f < math.MinInt32 || f > math.MaxInt32 }
+
 // floatDigits is more significant digits than the midpoint of two neighbouring
 // floats has (768 at most), so of the digits past it a reading depends only on
 // whether one is not zero.

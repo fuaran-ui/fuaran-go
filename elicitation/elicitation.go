@@ -77,8 +77,8 @@ func DecodeElicitation(text string) (Elicitation, error) {
 	// 7 — timeoutMs.
 	var timeoutMs *int64
 	if rawTimeout, ok := obj["timeoutMs"]; ok {
-		f, ok := numOf(rawTimeout)
-		if !ok || f < 1 || f != float64(int64(f)) {
+		f, _ := numOf(rawTimeout)
+		if !isWholeInt32(rawTimeout) || f < 1 {
 			return Elicitation{}, fail(wire.CodeWrongType, "$.timeoutMs", "timeoutMs must be an integer >= 1")
 		}
 		v := int64(f)

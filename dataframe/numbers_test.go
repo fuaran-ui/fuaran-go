@@ -2,6 +2,7 @@ package dataframe_test
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -99,5 +100,92 @@ func TestInferredColumnsStandInUTF16Order(t *testing.T) {
 	}
 	if got, want := strings.Join(names, " "), "b \u00e9 \U0001f600 \uff21"; got != want {
 		t.Errorf("columns stand %s, want %s", got, want)
+	}
+}
+
+// Phase 3286: a whole number outside int32 is refused as an Int or Decimal literal, as a
+// row limit or offset and as a grid edit's Decimal cell. Both bounds themselves are kept.
+func TestAWholeNumberOutsideInt32IsRefused(t *testing.T) {
+	pipeline := func(text string) (string, *dataframe.ColumnError) {
+		steps, err := dataframe.DecodePipeline(text)
+		if err != nil {
+			return "", err
+		}
+		out, encErr := dataframe.EncodePipeline(steps)
+		if encErr != nil {
+			t.Fatal(encErr)
+		}
+		return out, nil
+	}
+	edit := func(op string) (string, *dataframe.ColumnError) {
+		g, err := dataframe.DecodeGridEdit(`{"$type":"GridEdit","key":"k","op":` + op + `}`)
+		if err != nil {
+			return "", err
+		}
+		out, encErr := dataframe.EncodeColumnOp(g.Op)
+		if encErr != nil {
+			t.Fatal(encErr)
+		}
+		return out, nil
+	}
+	derive := func(cell string) string {
+		return `[{"$type":"derive","expr":{"$type":"lit","cell":` + cell + `},"name":"y"}]`
+	}
+	for name, c := range map[string]struct {
+		decode               func(string) (string, *dataframe.ColumnError)
+		document, kept       string
+		code, refusalMessage string
+	}{
+		"Int literal": {pipeline, derive(`{"$type":"Int","value":#}`), `{"$type":"Int","value":#}`,
+			dataframe.TypeMismatch, "lit: bad value for Int"},
+		"Decimal literal": {pipeline, derive(`{"$type":"Decimal","value":#}`), `{"$type":"Decimal","value":"#"}`,
+			dataframe.TypeMismatch, "lit: bad value for Decimal"},
+		"in-list item": {pipeline, `[{"$type":"filter","pred":{"$type":"in","expr":{"$type":"col","name":"x"},"items":[{"$type":"lit","cell":{"$type":"Int","value":#}}]}}]`,
+			`{"$type":"Int","value":#}`, dataframe.TypeMismatch, "lit: bad value for Int"},
+		"limit n":      {pipeline, `[{"$type":"limit","n":#}]`, `"n":#`, dataframe.MalformedShape, "limit: expected ints"},
+		"limit count":  {pipeline, `[{"$type":"limit","count":#}]`, `"n":#`, dataframe.MalformedShape, "limit: expected ints"},
+		"limit offset": {pipeline, `[{"$type":"limit","n":1,"offset":#}]`, `"offset":#`, dataframe.MalformedShape, "limit: expected ints"},
+		"grid edit Decimal cell": {edit, `{"$type":"setCell","col":"x","row":0,"value":{"$type":"Decimal","v":#}}`,
+			`{"$type":"Decimal","v":"#"}`, dataframe.MalformedShape, "GridEdit: cell: not decimal text"},
+		"grid edit pipeline": {edit, `{"$type":"applyTransform","pipeline":[{"$type":"limit","n":#}]}`,
+			`"n":#`, dataframe.MalformedShape, "limit: expected ints"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, n := range []string{"0", "2147483647", "-2147483648"} {
+				got, err := c.decode(strings.Replace(c.document, "#", n, 1))
+				if want := strings.Replace(c.kept, "#", n, 1); err != nil || !strings.Contains(got, want) {
+					t.Errorf("%s reads as %s, %v; want %s", n, got, err, want)
+				}
+			}
+			for _, n := range []string{"2147483648", "-2147483649", "4294967301", "9007199254740992", "-9007199254740992", "10000000000000000"} {
+				got, err := c.decode(strings.Replace(c.document, "#", n, 1))
+				if err == nil || err.Code != c.code || err.Detail != c.refusalMessage {
+					t.Errorf("%s reads as %s, %v; want %s %q", n, got, err, c.code, c.refusalMessage)
+				}
+			}
+		})
+	}
+}
+
+// Phase 3286: the flat filter's value has no declared type, so a whole number outside
+// int32 is a Float literal there, as it is a float in an inferred column.
+func TestAFlatFilterValueOutsideInt32IsAFloat(t *testing.T) {
+	for n, kind := range map[string]string{
+		"2147483647": "Int", "-2147483648": "Int",
+		"2147483648": "Float", "-2147483649": "Float", "9007199254740992": "Float", "10000000000000000": "Float",
+	} {
+		steps, err := dataframe.DecodePipeline(`[{"$type":"filter","column":"x","op":"lt","value":` + n + `}]`)
+		if err != nil {
+			t.Errorf("%s refused: %v", n, err)
+			continue
+		}
+		text, encErr := dataframe.EncodePipeline(steps)
+		if want := `"cell":{"$type":"` + kind + `","value":` + n + `}`; encErr != nil || !strings.Contains(text, want) {
+			t.Errorf("%s encodes as %s, %v; want %s", n, text, encErr, want)
+		}
+		again, err := dataframe.DecodePipeline(text)
+		if err != nil || !reflect.DeepEqual(again, steps) {
+			t.Errorf("%s reads back as %v, %v; want %v", n, again, err, steps)
+		}
 	}
 }

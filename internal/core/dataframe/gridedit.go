@@ -456,15 +456,6 @@ func gridEditError(detail string) *ColumnError {
 	return &ColumnError{Code: MalformedShape, Detail: "GridEdit: " + detail}
 }
 
-func isIntNumber(v any) (int64, bool) {
-	n, ok := v.(json.Number)
-	if !ok || !isIntToken(n) {
-		return 0, false
-	}
-	i, err := n.Int64()
-	return i, err == nil
-}
-
 func decodeOpCell(el any) (Cell, *ColumnError) {
 	m, ok := el.(map[string]any)
 	if !ok {
@@ -509,7 +500,7 @@ func decodeOpCell(el any) (Cell, *ColumnError) {
 			if c, ok := CellDecimal(s); ok {
 				return c, nil
 			}
-		} else if i, ok := isIntNumber(v); ok {
+		} else if i, ok := Int32Token(v); ok {
 			return Cell{Kind: TypeDecimal, Value: strconv.FormatInt(i, 10)}, nil
 		}
 		return Cell{}, gridEditError("cell: not decimal text")
@@ -555,9 +546,9 @@ func DecodeColumnOpParsed(el any) (ColumnOp, *ColumnError) {
 	switch kind {
 	case "setCell":
 		col, cok := m["col"].(string)
-		row, rok := isIntNumber(m["row"])
+		row, rok := Int32Token(m["row"])
 		valueEl, vok := m["value"]
-		if !cok || !rok || !vok || row > math.MaxInt32 || row < math.MinInt32 {
+		if !cok || !rok || !vok {
 			return nil, gridEditError("setCell: expected {col, row, value}")
 		}
 		value, err := decodeOpCell(valueEl)
@@ -573,8 +564,8 @@ func DecodeColumnOpParsed(el any) (ColumnOp, *ColumnError) {
 		if kind == "setColumn" {
 			return SetColumn{Column: column}, nil
 		}
-		index, ok := isIntNumber(m["index"])
-		if !ok || index > math.MaxInt32 || index < math.MinInt32 {
+		index, ok := Int32Token(m["index"])
+		if !ok {
 			return nil, gridEditError("insertColumn: expected an int index")
 		}
 		return InsertColumn{Index: int(index), Column: column}, nil

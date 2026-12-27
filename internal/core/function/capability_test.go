@@ -372,3 +372,41 @@ func TestLongNumberReadsToItsValue(t *testing.T) {
 		}
 	}
 }
+
+// Phase 3286: the bounds of an intRange and of a stringLen are 32-bit integers, so one
+// outside that range is refused, in a hole's space and in the declared result alike. A
+// floatRange keeps it.
+func TestABoundOutsideInt32IsRefused(t *testing.T) {
+	const doc = `{"$type":"capability","determinism":"deterministic","id":"c","placement":{"$type":"server"},` +
+		`"result":RESULT,"signature":{"effect":{"determinism":"deterministic","host":"pure"},"holes":[` +
+		`{"addr":"a","kind":"value","name":"a","required":true,"space":SPACE}],"name":"c"}}`
+	const any = `{"$type":"anyString"}`
+	read := func(space, result string) error {
+		_, err := decodeDoc(strings.NewReplacer("SPACE", space, "RESULT", result).Replace(doc))
+		return err
+	}
+	bounds := func(kind, lo, hi string) string {
+		return `{"$type":"` + kind + `","max":` + hi + `,"min":` + lo + `}`
+	}
+	const lowest, highest = "-2147483648", "2147483647"
+	for _, b := range [][3]string{{"intRange", lowest, highest}, {"stringLen", "0", highest}, {"floatRange", "-2147483649", "2147483648"}} {
+		space := bounds(b[0], b[1], b[2])
+		if err := read(space, any); err != nil {
+			t.Errorf("a hole over %s: %v", space, err)
+		}
+		if err := read(any, space); err != nil {
+			t.Errorf("a result over %s: %v", space, err)
+		}
+	}
+	for _, kind := range []string{"intRange", "stringLen"} {
+		for _, b := range [][3]string{{"0", "2147483648", "max"}, {"0", "9007199254740992", "max"}, {"-2147483649", "0", "min"}} {
+			space, want := bounds(kind, b[0], b[1]), "field is not a 32-bit integer: "+b[2]
+			if err := read(space, any); err == nil || err.Error() != want {
+				t.Errorf("a hole over %s: %v, want %q", space, err, want)
+			}
+			if err := read(any, space); err == nil || err.Error() != "result: "+want {
+				t.Errorf("a result over %s: %v, want %q", space, err, "result: "+want)
+			}
+		}
+	}
+}
