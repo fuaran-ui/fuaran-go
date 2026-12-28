@@ -143,5 +143,5 @@ func readThrough(dec fieldDecoder, v Value) (out Value, err error) {
 		return nil, &DecodeError{Code: CodeWrongType, Path: "$value", Message: encErr.Error()}
 	}
 	defer recoverDecode(&err)
-	return dec(nil, parseJSON(text), "$value"), nil
+	return dec(newWalkState(), parseJSON(text), "$value"), nil
 }
