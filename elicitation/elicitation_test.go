@@ -124,3 +124,61 @@ func TestANumberOutsideInt32IsRefused(t *testing.T) {
 		}
 	}
 }
+
+// Phase 3289: the bounds of an intRange and of a stringLen, and timeoutMs, are written as
+// integers. Any other spelling is refused at its own path, the low end before the high; a
+// floatRange, and an answer to an intRange, take every spelling.
+func TestAnIntegerSlotTakesAnIntegerSpelling(t *testing.T) {
+	doc := func(space, member string) string {
+		return `{"$elicitation":"1","contract":{"fields":[{"name":"a","nodeId":"m","required":false,"space":` + space +
+			`,"stateKey":"a"}]},` + member + `"id":"e","tree":{"id":"m","kind":{"$type":"Metric","label":"L","value":{"$type":"Static","value":1}}}}`
+	}
+	accepted := func(text string) {
+		t.Helper()
+		if _, err := DecodeElicitation(text); err != nil {
+			t.Errorf("%s refused: %v", text, err)
+		}
+	}
+	refused := func(text string, code wire.DecodeErrorCode, path string) {
+		t.Helper()
+		_, err := DecodeElicitation(text)
+		var e *wire.DecodeError
+		if !errors.As(err, &e) || e.Code != code || e.Path != path {
+			t.Errorf("%s answers %v; want %s at %s", text, err, code, path)
+		}
+	}
+	bounds := func(kind, lo, hi string) string {
+		return `{"$type":"` + kind + `","max":` + hi + `,"min":` + lo + `}`
+	}
+	const space = "$.contract.fields[0].space"
+	const whole = `{"$type":"intRange","max":100,"min":-100}`
+	for _, kind := range []string{"intRange", "stringLen"} {
+		for _, n := range []string{"10", "0", "-0"} {
+			accepted(doc(bounds(kind, n, "2147483647"), ""))
+			accepted(doc(bounds(kind, "-2147483648", n), ""))
+		}
+		for _, n := range []string{"10.0", "2.5", "1e1", "1E1", "0.0", "-0.0", "1e-1", "2147483647.0", `"10"`} {
+			refused(doc(bounds(kind, n, "2147483647"), ""), wire.CodeWrongType, space+".min")
+			refused(doc(bounds(kind, "-2147483648", n), ""), wire.CodeWrongType, space+".max")
+		}
+		refused(doc(bounds(kind, "2.5", "1e1"), ""), wire.CodeWrongType, space+".min")
+		refused(doc(bounds(kind, "2.5", "1"), ""), wire.CodeWrongType, space+".min")
+		refused(doc(`{"$type":"`+kind+`","min":2.5}`, ""), wire.CodeWrongType, space+".min")
+		refused(doc(`{"$type":"`+kind+`","max":2.5}`, ""), wire.CodeMissingField, space+".min")
+		refused(doc(bounds(kind, "2.5", "9"), `"timeoutMs":10.0,`), wire.CodeWrongType, space+".min")
+	}
+	for _, n := range []string{"10.0", "2.5", "1e1", "-0.0"} {
+		accepted(doc(bounds("floatRange", n, "2147483648"), ""))
+		accepted(doc(bounds("floatRange", "-2147483649", n), ""))
+	}
+	for _, n := range []string{"10", "10.0", "1e1", "-0.0"} {
+		accepted(doc(whole, `"default":{"a":`+n+`},`))
+	}
+	for _, n := range []string{"1", "10", "2147483647"} {
+		accepted(doc(whole, `"timeoutMs":`+n+`,`))
+	}
+	for _, n := range []string{"10.0", "1e1", "0.1e2", "2147483647.0", "2.5", "0", "-0", "-1"} {
+		refused(doc(whole, `"timeoutMs":`+n+`,`), wire.CodeWrongType, "$.timeoutMs")
+	}
+	refused(doc(whole, `"default":{"a":2.5},"timeoutMs":10.0,`), wire.CodeWrongType, "$.timeoutMs")
+}

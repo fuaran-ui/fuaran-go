@@ -67,6 +67,24 @@ var (
 	anyKeys   = map[string]bool{"$type": true}
 )
 
+// decodeEnd decodes one end of a range whose space is at path. An intRange and a
+// stringLen have 32-bit ends, each written as an integer: 10.0 is refused.
+func decodeEnd(obj map[string]any, tag, name, path string) (float64, *wire.DecodeError) {
+	raw, present := obj[name]
+	if present && tag != "floatRange" {
+		i, ok := numtext.Int32Token(raw)
+		if !ok {
+			return 0, fail(wire.CodeWrongType, path+"."+name, "'"+name+"' must be a 32-bit integer")
+		}
+		return float64(i), nil
+	}
+	f, ok := numOf(raw)
+	if !ok {
+		return 0, fail(wire.CodeMissingField, path+"."+name, "missing/invalid '"+name+"'")
+	}
+	return f, nil
+}
+
 // decodeSpace decodes a value space at path.
 func decodeSpace(raw any, path string) (Space, *wire.DecodeError) {
 	obj, ok := objOf(raw)
@@ -86,22 +104,13 @@ func decodeSpace(raw any, path string) (Space, *wire.DecodeError) {
 		if e := strictKeys(obj, rangeKeys, path); e != nil {
 			return Space{}, e
 		}
-		minV, ok1 := numOf(obj["min"])
-		maxV, ok2 := numOf(obj["max"])
-		if !ok1 {
-			return Space{}, fail(wire.CodeMissingField, path+".min", "missing/invalid 'min'")
+		minV, e := decodeEnd(obj, tag, "min", path)
+		if e != nil {
+			return Space{}, e
 		}
-		if !ok2 {
-			return Space{}, fail(wire.CodeMissingField, path+".max", "missing/invalid 'max'")
-		}
-		if tag != "floatRange" {
-			// An intRange and a stringLen have 32-bit ends.
-			if numtext.OutsideInt32(minV) {
-				return Space{}, fail(wire.CodeWrongType, path+".min", "'min' must be a 32-bit integer")
-			}
-			if numtext.OutsideInt32(maxV) {
-				return Space{}, fail(wire.CodeWrongType, path+".max", "'max' must be a 32-bit integer")
-			}
+		maxV, e := decodeEnd(obj, tag, "max", path)
+		if e != nil {
+			return Space{}, e
 		}
 		if minV > maxV {
 			return Space{}, fail(wire.CodeWrongType, path, "min must be <= max")

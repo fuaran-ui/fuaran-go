@@ -7,6 +7,7 @@ import (
 
 	"github.com/fuaran-ui/fuaran-go/canonical"
 	coredf "github.com/fuaran-ui/fuaran-go/internal/core/dataframe"
+	"github.com/fuaran-ui/fuaran-go/internal/core/numtext"
 )
 
 // Binding.Transform's columnar source + pipeline decode (the Compute-layer
@@ -152,7 +153,7 @@ func cNumber(raw any, ctx string) Value {
 }
 
 func cInt(raw any, ctx string) Value {
-	i, ok := coredf.Int32Token(raw)
+	i, ok := numtext.Int32Token(raw)
 	if !ok {
 		cfail("%s: expected int", ctx)
 	}
@@ -718,7 +719,7 @@ func decodeComputeStep(raw any) Value {
 			case json.Number:
 				// The value declares no type: a whole number outside int32 is a
 				// Float, as it is in an inferred column.
-				if i, ok := coredf.Int32Token(t); ok {
+				if i, ok := numtext.Int32Token(t); ok {
 					cell = tagged("Int", map[string]Value{"value": Int(i)})
 				} else {
 					cell = tagged("Float", map[string]Value{"value": numberValue(t)})

@@ -36,18 +36,6 @@ func Int32Value(n json.Number) (int32, bool) {
 	return int32(f), true
 }
 
-// Int32Token is the value of an integer token (no point, no exponent) inside the
-// signed 32-bit range, or ok=false. It reads by spelling where Int32Value reads by
-// value: a literal, a row limit and an op's index refuse 10.0, an int column does not.
-func Int32Token(v any) (int64, bool) {
-	n, ok := v.(json.Number)
-	if !ok {
-		return 0, false
-	}
-	i, err := strconv.ParseInt(string(n), 10, 32)
-	return i, err == nil
-}
-
 func field(obj any, key string) (any, *ColumnError) {
 	m, ok := obj.(map[string]any)
 	if !ok {
@@ -668,7 +656,7 @@ func decodeCellLiteral(el any) (Cell, *ColumnError) {
 	v := m["value"]
 	switch tag {
 	case "Int":
-		if i, ok := Int32Token(v); ok {
+		if i, ok := numtext.Int32Token(v); ok {
 			return CellInt(i), nil
 		}
 	case "Float":
@@ -699,7 +687,7 @@ func decodeCellLiteral(el any) (Cell, *ColumnError) {
 			if c, ok := CellDecimal(s); ok {
 				return c, nil
 			}
-		} else if i, ok := Int32Token(v); ok {
+		} else if i, ok := numtext.Int32Token(v); ok {
 			return Cell{Kind: TypeDecimal, Value: strconv.FormatInt(i, 10)}, nil
 		}
 	}
@@ -1056,7 +1044,7 @@ func decodeRounding(el any) (Rounding, *ColumnError) {
 		}
 		return Rounding{ScaleParam: name, Mode: mode}, nil
 	}
-	n, ok := Int32Token(sv)
+	n, ok := numtext.Int32Token(sv)
 	if !ok {
 		return Rounding{}, cerr(MalformedShape, "rounding scale: expected int")
 	}
@@ -1311,7 +1299,7 @@ func DecodeTransform(el any) (Transform, *ColumnError) {
 			case json.Number:
 				// The value declares no type: a whole number outside int32 is a
 				// Float, as it is in an inferred column.
-				if i, ok := Int32Token(t); ok {
+				if i, ok := numtext.Int32Token(t); ok {
 					cell = CellInt(i)
 				} else {
 					f, _ := numtext.ParseFloat(string(t))
@@ -1511,13 +1499,13 @@ func DecodeTransform(el any) (Transform, *ColumnError) {
 		if e != nil {
 			return nil, e
 		}
-		n, ok := Int32Token(nV)
+		n, ok := numtext.Int32Token(nV)
 		if !ok {
 			return nil, cerr(MalformedShape, "limit: expected ints")
 		}
 		off := int64(0)
 		if offV, hasOff := tryF(el, "offset"); hasOff {
-			o, ok := Int32Token(offV)
+			o, ok := numtext.Int32Token(offV)
 			if !ok {
 				return nil, cerr(MalformedShape, "limit: expected ints")
 			}

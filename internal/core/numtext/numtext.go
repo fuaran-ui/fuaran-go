@@ -8,6 +8,7 @@
 package numtext
 
 import (
+	"encoding/json"
 	"errors"
 	"math"
 	"strconv"
@@ -36,6 +37,18 @@ func ParseFloat(text string) (float64, error) {
 // OutsideInt32 is whether a number lies past either end of the signed 32-bit range, so
 // that a slot typed as an integer cannot hold it.
 func OutsideInt32(f float64) bool { return f < math.MinInt32 || f > math.MaxInt32 }
+
+// Int32Token is the value of an integer token (no point, no exponent) inside the signed
+// 32-bit range, or ok=false. It reads by spelling, not by value: a literal, a row limit,
+// an op's index and the end of an integer range refuse 10.0, an int column does not.
+func Int32Token(v any) (int64, bool) {
+	n, ok := v.(json.Number)
+	if !ok {
+		return 0, false
+	}
+	i, err := strconv.ParseInt(string(n), 10, 32)
+	return i, err == nil
+}
 
 // floatDigits is more significant digits than the midpoint of two neighbouring
 // floats has (768 at most), so of the digits past it a reading depends only on

@@ -410,3 +410,63 @@ func TestABoundOutsideInt32IsRefused(t *testing.T) {
 		}
 	}
 }
+
+// Phase 3289: the bounds of an intRange and of a stringLen are written as integers, so any
+// other spelling is refused, in a hole's space, in the declared result and in a pipeline
+// node's output alike, the low end before the high. A floatRange takes every spelling.
+func TestABoundTakesAnIntegerSpelling(t *testing.T) {
+	const doc = `{"$type":"capability","determinism":"deterministic","id":"c","placement":{"$type":"server"},` +
+		`"result":RESULT,"signature":{"effect":{"determinism":"deterministic","host":"pure"},"holes":[` +
+		`{"addr":"a","kind":"value","name":"a","required":true,"space":SPACE}],"name":"c"}}`
+	const any = `{"$type":"anyString"}`
+	read := func(space, result string) error {
+		_, err := decodeDoc(strings.NewReplacer("SPACE", space, "RESULT", result).Replace(doc))
+		return err
+	}
+	output := func(space string) error {
+		var o map[string]interface{}
+		dec := json.NewDecoder(strings.NewReader(`{"outputType":` + space + `}`))
+		dec.UseNumber()
+		if err := dec.Decode(&o); err != nil {
+			t.Fatal(err)
+		}
+		_, err := decodeOutputType(o)
+		return err
+	}
+	bounds := func(kind, lo, hi string) string {
+		return `{"$type":"` + kind + `","max":` + hi + `,"min":` + lo + `}`
+	}
+	check := func(space, fault string) {
+		t.Helper()
+		result := fault
+		if fault != "" {
+			result = "result: " + fault
+		}
+		for where, c := range map[string]struct {
+			err  error
+			want string
+		}{"hole": {read(space, any), fault}, "result": {read(any, space), result}, "output": {output(space), fault}} {
+			got := ""
+			if c.err != nil {
+				got = c.err.Error()
+			}
+			if got != c.want {
+				t.Errorf("a %s over %s answers %q, want %q", where, space, got, c.want)
+			}
+		}
+	}
+	for _, kind := range []string{"intRange", "stringLen"} {
+		for _, n := range []string{"10", "0", "-0"} {
+			check(bounds(kind, n, "2147483647"), "")
+		}
+		for _, n := range []string{"10.0", "2.5", "1e1", "1E1", "0.0", "-0.0", "1e-1", "2147483647.0"} {
+			check(bounds(kind, n, "2147483647"), "field is not a 32-bit integer: min")
+			check(bounds(kind, "0", n), "field is not a 32-bit integer: max")
+		}
+		check(bounds(kind, "2.5", "1e1"), "field is not a 32-bit integer: min")
+	}
+	for _, n := range []string{"10.0", "2.5", "1e1", "-0.0"} {
+		check(bounds("floatRange", n, "2147483648"), "")
+		check(bounds("floatRange", "-2147483649", n), "")
+	}
+}

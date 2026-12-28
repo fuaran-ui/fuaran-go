@@ -500,7 +500,7 @@ func decodeOpCell(el any) (Cell, *ColumnError) {
 			if c, ok := CellDecimal(s); ok {
 				return c, nil
 			}
-		} else if i, ok := Int32Token(v); ok {
+		} else if i, ok := numtext.Int32Token(v); ok {
 			return Cell{Kind: TypeDecimal, Value: strconv.FormatInt(i, 10)}, nil
 		}
 		return Cell{}, gridEditError("cell: not decimal text")
@@ -546,7 +546,7 @@ func DecodeColumnOpParsed(el any) (ColumnOp, *ColumnError) {
 	switch kind {
 	case "setCell":
 		col, cok := m["col"].(string)
-		row, rok := Int32Token(m["row"])
+		row, rok := numtext.Int32Token(m["row"])
 		valueEl, vok := m["value"]
 		if !cok || !rok || !vok {
 			return nil, gridEditError("setCell: expected {col, row, value}")
@@ -564,7 +564,7 @@ func DecodeColumnOpParsed(el any) (ColumnOp, *ColumnError) {
 		if kind == "setColumn" {
 			return SetColumn{Column: column}, nil
 		}
-		index, ok := Int32Token(m["index"])
+		index, ok := numtext.Int32Token(m["index"])
 		if !ok {
 			return nil, gridEditError("insertColumn: expected an int index")
 		}

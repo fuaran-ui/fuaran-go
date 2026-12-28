@@ -5,6 +5,7 @@ import (
 	"sort"
 
 	"github.com/fuaran-ui/fuaran-go/dataframe"
+	"github.com/fuaran-ui/fuaran-go/internal/core/numtext"
 	"github.com/fuaran-ui/fuaran-go/wire"
 	"github.com/fuaran-ui/fuaran-go/wire/idl"
 )
@@ -386,12 +387,16 @@ func valueToCells(v wire.Value) ([]dataframe.Cell, bool) {
 }
 
 // valueToCell coerces a resolved scalar wire value to an evaluator Cell; a
-// structured (Arr / Obj) value has no scalar form (ok=false ⇒ a param error).
+// structured (Arr / Obj) value has no scalar form (ok=false ⇒ a param error). A whole
+// number outside int32, which no int cell holds, is a float.
 func valueToCell(v wire.Value) (dataframe.Cell, bool) {
 	switch t := v.(type) {
 	case wire.Str:
 		return dataframe.CellStr(string(t)), true
 	case wire.Int:
+		if f := float64(t); numtext.OutsideInt32(f) {
+			return dataframe.CellFloat(f), true
+		}
 		return dataframe.CellInt(int64(t)), true
 	case wire.Float:
 		return dataframe.CellFloat(float64(t)), true

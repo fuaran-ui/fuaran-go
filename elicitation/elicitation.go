@@ -1,6 +1,9 @@
 package elicitation
 
-import "github.com/fuaran-ui/fuaran-go/wire"
+import (
+	"github.com/fuaran-ui/fuaran-go/internal/core/numtext"
+	"github.com/fuaran-ui/fuaran-go/wire"
+)
 
 // Elicitation is a decoded §18 envelope: the question tree + the answer
 // contract + optional default/timeout. Round-trip is byte-exact.
@@ -77,11 +80,10 @@ func DecodeElicitation(text string) (Elicitation, error) {
 	// 7 — timeoutMs.
 	var timeoutMs *int64
 	if rawTimeout, ok := obj["timeoutMs"]; ok {
-		f, _ := numOf(rawTimeout)
-		if !isWholeInt32(rawTimeout) || f < 1 {
+		v, ok := numtext.Int32Token(rawTimeout)
+		if !ok || v < 1 {
 			return Elicitation{}, fail(wire.CodeWrongType, "$.timeoutMs", "timeoutMs must be an integer >= 1")
 		}
-		v := int64(f)
 		timeoutMs = &v
 	}
 	// 8 — default (conformance → DEFAULT_NONCONFORMANT).
