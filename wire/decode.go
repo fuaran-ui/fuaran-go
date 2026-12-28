@@ -1483,17 +1483,12 @@ func decodeBindingTyped(w *walkState, raw any, path string, parse staticParser, 
 // decodeTransformParams — Transform's [{ "from": <Binding>, "name": <string> }]
 // param list, with the §3.6 map coercion: params are a NAME-KEYED SET
 // (ColExpr.Param lookup), so the name→binding map form coerces to the
-// canonical array (sorted by name); `value` aliases `from` at the element.
+// canonical array (its names in Ordinal order); `value` aliases `from` at the element.
 func decodeTransformParams(w *walkState, raw any, path string) Arr {
 	if m, ok := raw.(map[string]any); ok {
 		if _, tagged := m["$type"]; !tagged {
-			names := make([]string, 0, len(m))
-			for k := range m {
-				names = append(names, k)
-			}
-			sort.Strings(names)
-			out := make(Arr, len(names))
-			for i, name := range names {
+			out := make(Arr, len(m))
+			for i, name := range ordinalKeys(m) {
 				from := decodeBinding(w, m[name], path+"."+name+".from")
 				out[i] = Obj{Fields: map[string]Value{"from": from, "name": Str(name)}}
 			}
@@ -4937,9 +4932,12 @@ func checkSelectGroups(o Obj, path string) {
 			if known != nil && !known[value] {
 				names := make([]string, 0, len(known))
 				for k := range known {
-					names = append(names, "'"+k+"'")
+					names = append(names, k)
 				}
-				sort.Strings(names)
+				canonical.SortKeys(names)
+				for i, k := range names {
+					names[i] = "'" + k + "'"
+				}
 				failExpecting(CodeWrongType, at,
 					fmt.Sprintf("option value '%s' names no option of this Select: a group can only gather the options its Select carries", value),
 					"the value of one of this Select's options: "+strings.Join(names, ", "))
