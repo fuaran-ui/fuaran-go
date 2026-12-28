@@ -491,3 +491,104 @@ func TestEveryRowOfAMixedColumnKeepsItsPlace(t *testing.T) {
 		}
 	}
 }
+
+// authoredOrder and byScoreDescending are the ids windowGridRows gives.
+func authoredOrder() []string {
+	ids := make([]string, 12)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("r%02d", i)
+	}
+	return ids
+}
+
+func byScoreDescending() []string {
+	ids := authoredOrder()
+	score := func(id string) int { n, _ := strconv.Atoi(id[1:]); return n * 37 % 101 }
+	slices.SortFunc(ids, func(a, b string) int { return score(b) - score(a) })
+	return ids
+}
+
+func heldSort(column int, direction string) wire.Value {
+	return wire.Obj{Fields: map[string]wire.Value{"column": wire.Int(column), "direction": wire.Str(direction)}}
+}
+
+// Phase 3290: a grid sorts, pages and draws its pager whether or not it names
+// a window.
+func TestAGridWithNoWindowKeySorts(t *testing.T) {
+	const byDefault = `,"defaultSort":{"column":1,"direction":"desc"}`
+	held := map[string]wire.Value{"s": heldSort(1, "desc")}
+	for _, c := range []struct {
+		name, extra string
+		values      map[string]wire.Value
+		want        []string
+	}{
+		{"by its default", byDefault, nil, byScoreDescending()},
+		{"by its default while its key holds nothing", byDefault + `,"sortStateKey":"s"`, nil, byScoreDescending()},
+		{"by the held sort", `,"sortStateKey":"s"`, held, byScoreDescending()},
+		{"by the held sort over its default", `,"defaultSort":{"column":0,"direction":"asc"},"sortStateKey":"s"`, held, byScoreDescending()},
+		{"not at all for a column it does not have", `,"defaultSort":{"column":9,"direction":"asc"}`, nil, authoredOrder()},
+		{"not at all for a held sort that is not usable", byDefault + `,"sortStateKey":"s"`,
+			map[string]wire.Value{"s": heldSort(9, "asc")}, authoredOrder()},
+	} {
+		html := renderWindowGrid(t, windowGridJSON("", c.extra), c.values)
+		if got := rowIDsOf(html); !slices.Equal(got, c.want) {
+			t.Errorf("%s: rows = %v, want %v", c.name, got, c.want)
+		}
+		mustNotEmit(t, html, "aria-row", c.name+": no window is in effect")
+	}
+}
+
+func TestAGridWithNoWindowKeyPages(t *testing.T) {
+	const extra = `,"defaultSort":{"column":1,"direction":"desc"},"pageSize":5,"pageStateKey":"p"`
+	order := byScoreDescending()
+	for _, c := range []struct {
+		page int // 0 holds nothing
+		want []string
+		text string
+	}{
+		{0, order[:5], "Page 1 of 3"},
+		{2, order[5:10], "Page 2 of 3"},
+		{99, order[10:], "Page 3 of 3"},
+	} {
+		values := map[string]wire.Value{}
+		if c.page != 0 {
+			values["p"] = wire.Obj{Fields: map[string]wire.Value{"page": wire.Int(c.page)}}
+		}
+		html := renderWindowGrid(t, windowGridJSON("", extra), values)
+		if got := rowIDsOf(html); !slices.Equal(got, c.want) {
+			t.Errorf("page %d: rows = %v, want %v", c.page, got, c.want)
+		}
+		mustEmit(t, html, `<div class="fuaran-grid-paged">`, "a paged grid carries the pager")
+		mustEmit(t, html, c.text, "a client-paged grid counts its own rows")
+		mustNotEmit(t, html, "aria-row", "no window is in effect")
+	}
+}
+
+func TestAHostPagedGridWithNoWindowKeyIsNotSlicedAgain(t *testing.T) {
+	html := renderWindowGrid(t,
+		windowGridJSON(`{"$type":"Query","dependsOn":["p"],"name":"orders"}`,
+			`,"pageSize":5,"pageStateKey":"p","rowTotal":{"$type":"Query","name":"orders.total"}`),
+		map[string]wire.Value{
+			"orders":       pageRowsValue(),
+			"orders.total": wire.Int(42),
+			"p":            wire.Obj{Fields: map[string]wire.Value{"page": wire.Int(3)}},
+		})
+	mustEmit(t, html, "Page 3 of 9", "a declared total states the page count")
+	if got := len(rowIDsOf(html)); got != 5 {
+		t.Errorf("presented %d rows, want the host's 5", got)
+	}
+}
+
+func TestAGridThatNeitherSortsNorPagesIsUnchanged(t *testing.T) {
+	plain := renderWindowGrid(t, windowGridJSON("", ""), nil)
+	mustNotEmit(t, plain, "fuaran-grid-paged", "no page is declared")
+	if got := rowIDsOf(plain); !slices.Equal(got, authoredOrder()) {
+		t.Errorf("rows = %v, want the authored order", got)
+	}
+	// A size with no key, a key with no size, and a sort key holding nothing declare nothing.
+	for _, extra := range []string{`,"pageSize":5`, `,"pageStateKey":"p"`, `,"sortStateKey":"s"`} {
+		if html := renderWindowGrid(t, windowGridJSON("", extra), nil); html != plain {
+			t.Errorf("%s: moved the grid:\n%s", extra, html)
+		}
+	}
+}

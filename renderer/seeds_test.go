@@ -232,3 +232,70 @@ func TestStaticEnvelopeDefaultSeedsTheValueItWraps(t *testing.T) {
 		}
 	}
 }
+
+// Phase 3290 — only a binding declares a slot. An object spelled as a State
+// where the schema types the value as plain JSON, or in a member the schema
+// does not declare, is data (WIRE_FORMAT §24.4). "@S@" marks where the
+// declaration stands.
+const stateDeclaration = `{"$type":"State","key":"s","defaultValue":"SEEDED"}`
+
+var literalPositions = []struct{ position, template string }{
+	{"Custom.props value", `{"id":"c","kind":{"$type":"Custom","componentId":"c","moduleId":"m","props":{"x":"@S@"}}}`},
+	{"Custom.props nested", `{"id":"c","kind":{"$type":"Custom","componentId":"c","moduleId":"m","props":{"x":{"y":["@S@"]}}}}`},
+	{"Action.Call payload, undeclared", `{"id":"b","kind":{"$type":"Button","label":"Go","onClick":{"$type":"Call","endpoint":"e","payload":"@S@"}}}`},
+	{"Action.Notify payload", `{"id":"b","kind":{"$type":"Button","label":"Go","onClick":{"$type":"Notify","channel":"e","payload":"@S@"}}}`},
+	{"Action.SetState value", `{"id":"b","kind":{"$type":"Button","label":"Go","onClick":{"$type":"SetState","key":"t","value":"@S@"}}}`},
+	{"Action.SetState Chain nested value", `{"id":"b","kind":{"$type":"Button","label":"Go","onClick":{"$type":"Chain","ops":[{"$type":"SetState","key":"t","value":{"a":"@S@"}}]}}}`},
+	{"Action.AiTool args", `{"id":"b","kind":{"$type":"Button","label":"Go","onClick":{"$type":"AiTool","toolName":"t","args":{"q":"@S@"}}}}`},
+	{"Binding.I18n arg Static holding", `{"id":"d","kind":{"$type":"Badge","label":{"$type":"Bound","binding":{"$type":"I18n","key":"k","args":{"a":{"$type":"Static","value":{"x":"@S@"}}}}},"style":{"tone":"Info"}}}`},
+	{"Binding.I18n arg State default holding", `{"id":"d","kind":{"$type":"Badge","label":{"$type":"Bound","binding":{"$type":"I18n","key":"k","args":{"a":{"$type":"State","key":"q","defaultValue":{"x":"@S@"}}}}},"style":{"tone":"Info"}}}`},
+	{"TextSource.I18n arg literal object", `{"id":"d","kind":{"$type":"Badge","label":{"$type":"I18n","key":"k","args":{"a":{"x":"@S@"}}},"style":{"tone":"Info"}}}`},
+	{"Node undeclared member", `{"id":"d","kind":{"$type":"Badge","label":"D","style":{"tone":"Info"}},"zz":"@S@"}`},
+	{"Transform undeclared member", `{"id":"g","kind":{"$type":"DataGrid","columns":[{"field":"team","kind":{"$type":"Text"},"label":"Team"}],"rowKeyField":"team","source":{"$type":"Transform","source":{"columns":{"n":{"validity":[true],"values":[1]}},"schema":[{"name":"n","type":"int"}]},"pipeline":[],"zz":"@S@"}}}`},
+	{"Options Static extra member", `{"id":"f","kind":{"$type":"Form","fields":[{"id":"x","label":"X","required":false,"kind":{"$type":"Choice","options":{"$type":"Static","value":[{"value":"a","label":"A","z":"@S@"}]}}}],"onSubmit":{"$type":"Print"},"submitLabel":"S"}}`},
+}
+
+var bindingPositions = []struct{ position, template string }{
+	{"Options Static label", `{"id":"f","kind":{"$type":"Form","fields":[{"id":"x","label":"X","required":false,"kind":{"$type":"Choice","options":{"$type":"Static","value":[{"value":"a","label":{"$type":"Bound","binding":"@S@"}}]}}}],"onSubmit":{"$type":"Print"},"submitLabel":"S"}}`},
+	{"Map Static label", `{"id":"m","kind":{"$type":"Map","centreLatitude":1.0,"centreLongitude":1.0,"zoom":3,"source":{"$type":"Static","value":[{"label":{"$type":"Bound","binding":"@S@"},"latitude":1.0,"longitude":2.0}]}}}`},
+	{"Binding.I18n arg State", `{"id":"d","kind":{"$type":"Badge","label":{"$type":"Bound","binding":{"$type":"I18n","key":"k","args":{"a":"@S@"}}},"style":{"tone":"Info"}}}`},
+	{"TextSource.I18n arg State", `{"id":"d","kind":{"$type":"Badge","label":{"$type":"I18n","key":"k","args":{"a":"@S@"}},"style":{"tone":"Info"}}}`},
+	{"Binding.I18n arg Local.initialFrom", `{"id":"d","kind":{"$type":"Badge","label":{"$type":"Bound","binding":{"$type":"I18n","key":"k","args":{"a":{"$type":"Local","flushOn":{"$type":"OnBlur"},"initialFrom":"@S@","format":"<closure>","parse":"<closure>"}}}},"style":{"tone":"Info"}}}`},
+	{"Transform.param from", `{"id":"g","kind":{"$type":"DataGrid","columns":[{"field":"team","kind":{"$type":"Text"},"label":"Team"}],"rowKeyField":"team","source":{"$type":"Transform","source":{"columns":{"n":{"validity":[true],"values":[1]}},"schema":[{"name":"n","type":"int"}]},"pipeline":[{"$type":"derive","name":"team","expr":{"$type":"param","name":"p"}}],"params":[{"name":"p","from":"@S@"}]}}}`},
+	{"Expr.param from", `{"id":"d","kind":{"$type":"Badge","label":{"$type":"Bound","binding":{"$type":"Expr","expr":{"$type":"param","name":"p"},"params":[{"name":"p","from":"@S@"}]}},"style":{"tone":"Info"}}}`},
+	{"Accessibility.label", `{"id":"d","kind":{"$type":"Badge","label":"D","style":{"tone":"Info"}},"accessibility":{"label":{"$type":"Bound","binding":"@S@"}}}`},
+	{"StaticRows cell", `{"id":"g","kind":{"$type":"DataGrid","columns":[],"source":{"$type":"Static","value":[]},"staticRows":{"headers":["H"],"rows":[[{"$type":"Bound","binding":"@S@"}]]}}}`},
+	{"FormField Text value", `{"id":"f","kind":{"$type":"Form","fields":[{"id":"x","label":"X","required":false,"kind":{"$type":"Text","value":"@S@"}}],"onSubmit":{"$type":"Print"},"submitLabel":"S"}}`},
+}
+
+func declaredAt(t *testing.T, template string) wire.Node {
+	t.Helper()
+	return mustDecode(t, strings.Replace(template, `"@S@"`, stateDeclaration, 1))
+}
+
+func TestAStateInsideALiteralValueSeedsNothing(t *testing.T) {
+	for _, p := range literalPositions {
+		if got, ok := CollectStateSeeds(declaredAt(t, p.template))["s"]; ok {
+			t.Errorf("%s: seeded %v, want nothing", p.position, got)
+		}
+	}
+}
+
+func TestAStateAtABindingPositionSeedsItsDefault(t *testing.T) {
+	for _, p := range bindingPositions {
+		if got, ok := CollectStateSeeds(declaredAt(t, p.template))["s"].(wire.Str); !ok || got != "SEEDED" {
+			t.Errorf("%s: seeded %v, want \"SEEDED\"", p.position, CollectStateSeeds(declaredAt(t, p.template)))
+		}
+	}
+}
+
+// The first declaration wins its key (§24.4 rule 4), and a literal is not one.
+func TestALiteralDoesNotWinAKeyFromTheDeclarationAfterIt(t *testing.T) {
+	doc := `{"id":"root","kind":{"$type":"Box","children":[` +
+		strings.Replace(literalPositions[0].template, `"@S@"`, stateDeclaration, 1) +
+		`,{"id":"m","kind":{"$type":"Metric","label":"L","value":{"$type":"State","defaultValue":7,"key":"s"}}}` +
+		`],"layout":{"$type":"Auto"},"role":"Dashboard"}}`
+	if got := CollectStateSeeds(mustDecode(t, doc))["s"]; got != wire.Int(7) {
+		t.Errorf("s seeded %v, want 7", got)
+	}
+}

@@ -5094,7 +5094,7 @@ func (handArms) armDataGrid(w *walkState, obj map[string]any, path string) Obj {
 	// `{"offset": N, "count": M}`; `rowTotal` is an int Binding decoded
 	// exactly as the other int Binding slots (Tabs.activeIndex /
 	// Stepper.activeStep). Both are encode-omitted when absent. The
-	// renderer applies the window (Phase 1912: renderer.windowedGrid).
+	// renderer applies the window (Phase 1912: renderer.slicedGrid).
 	s.field("rowTotal", decodeBindingInt)
 	s.field("windowStateKey", decodeString)
 	return s.build("DataGrid")

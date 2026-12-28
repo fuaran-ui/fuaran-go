@@ -2544,21 +2544,15 @@ func gridCellText(column wire.Obj, row wire.Obj) string {
 // projection here — this host's inert server semantics for every interactive
 // node, not a special case for grids.
 //
-// Phase 1912 — a windowed grid (a non-nil window in effect) presents the
-// window's rows, each carrying its aria-rowindex in the whole range, and the
-// table its aria-rowcount; with a nil window the markup is exactly the pre-1892
-// form.
-func boundGrid(columns []wire.Obj, rows wire.Arr, hasRowAction bool, window *presentedWindow) string {
+// Phase 1912 — the rows drawn are the window's. Where a window is in effect each
+// carries its aria-rowindex in the whole range, and the table its aria-rowcount.
+func boundGrid(columns []wire.Obj, hasRowAction bool, window presentedWindow) string {
 	var headerCells strings.Builder
 	for _, col := range columns {
 		headerCells.WriteString(textElement("th", []attr{{"class", "fuaran-grid-header"}}, strValue(col.Fields["label"])))
 	}
-	presented := gridObjRows(rows)
-	if window != nil {
-		presented = window.rows
-	}
 	var bodyRows strings.Builder
-	for rowIndex, row := range presented {
+	for rowIndex, row := range window.rows {
 		var cells strings.Builder
 		for _, col := range columns {
 			cells.WriteString(element("td", []attr{{"class", "fuaran-grid-cell"}},
@@ -2907,8 +2901,8 @@ func presentGridWindow(hostWindows bool, total int, hasTotal bool, window gridRo
 
 // rowCount is the table's aria-rowcount: the total plus the header row, -1
 // where the total is unknown; ok false where no window is in effect.
-func (w *presentedWindow) rowCount() (int, bool) {
-	if w == nil || !w.windowed {
+func (w presentedWindow) rowCount() (int, bool) {
+	if !w.windowed {
 		return 0, false
 	}
 	if !w.hasTotal {
@@ -2919,38 +2913,43 @@ func (w *presentedWindow) rowCount() (int, bool) {
 
 // rowIndex is a presented row's aria-rowindex (its 0-based index in the range
 // plus 2, the header being row 1); ok false where no window is in effect.
-func (w *presentedWindow) rowIndex(i int) (int, bool) {
-	if w == nil || !w.windowed {
+func (w presentedWindow) rowIndex(i int) (int, bool) {
+	if !w.windowed {
 		return 0, false
 	}
 	return w.offset + i + 2, true
 }
 
-// windowedGrid renders a grid naming a windowStateKey: sort, then page (only
-// where the grid holds its whole set), then window, all from the seeded State.
-// The pager of a paged grid is inert here (this host writes nothing back); a
-// host-paged grid states its page count only when the document declares
-// rowTotal. A grid naming no window key never reaches this and renders exactly
-// as it did before Phase 1892.
-func (r *renderer) windowedGrid(columns []wire.Obj, rows wire.Arr, fields map[string]wire.Value, hasRowAction bool) string {
-	windowKey, _ := fields["windowStateKey"].(wire.Str)
+// slicedGrid renders a bound grid's rows: sort (the effective order of
+// sortStateKey over defaultSort), then page (only where the grid holds its whole
+// set), then window (only for a grid naming a windowStateKey), all from the seeded
+// State. A paged grid carries the pager, inert here (this host writes nothing
+// back); a host-paged grid states its page count only when the document declares
+// rowTotal. A grid declaring none of these renders its rows as they came. Phase
+// 1912 built this for the windowed grid alone; Phase 3290 runs every bound grid
+// through it, so a sorted or paged grid presents the rows the reference presents.
+func (r *renderer) slicedGrid(columns []wire.Obj, rows wire.Arr, fields map[string]wire.Value, hasRowAction bool) string {
 	ordered := gridObjRows(rows)
 	if column, direction, ok := r.effectiveGridSort(fields); ok {
 		ordered = sortGridRows(columns, column, direction, ordered)
 	}
-	hostWindows := sourceHostSlicesOn(fields["source"], string(windowKey))
+	windowKey, windowed := fields["windowStateKey"].(wire.Str)
+	hostWindows := windowed && sourceHostSlicesOn(fields["source"], string(windowKey))
 	page, paged := r.gridPage(fields, len(ordered))
 	pageRows := ordered
 	if paged && !page.hostPages && !hostWindows {
 		pageRows = sliceGridRowsToPage(page.size, page.page, ordered)
 	}
-	total, hasTotal := 0, false
-	if hostWindows {
-		total, hasTotal = r.resolveRowTotal(fields["rowTotal"])
+	window := presentedWindow{rows: pageRows}
+	if windowed {
+		total, hasTotal := 0, false
+		if hostWindows {
+			total, hasTotal = r.resolveRowTotal(fields["rowTotal"])
+		}
+		descriptor, hasWindow := gridWindowOfValue(r.sources.Values[string(windowKey)])
+		window = presentGridWindow(hostWindows, total, hasTotal, descriptor, hasWindow, pageRows)
 	}
-	descriptor, hasWindow := gridWindowOfValue(r.sources.Values[string(windowKey)])
-	window := presentGridWindow(hostWindows, total, hasTotal, descriptor, hasWindow, pageRows)
-	table := boundGrid(columns, rows, hasRowAction, &window)
+	table := boundGrid(columns, hasRowAction, window)
 	if !paged {
 		return table
 	}
@@ -2992,7 +2991,9 @@ func (r *renderer) windowedGrid(columns []wire.Obj, rows wire.Arr, fields map[st
 //
 // The line Phase 651 drew does not move: render(tree, data) → bytes stays a pure
 // function, no session state, no server-side interaction handling. A rendered
-// bound grid is inert markup — sorting, paging and editing remain the client's.
+// bound grid is inert markup: it presents the order, the page and the window the
+// document and the seeded State declare, and a CHANGE to any of them, or an edit,
+// is the client's.
 func (r *renderer) dataGrid(fields map[string]wire.Value) string {
 	if staticRows, ok := fields["staticRows"].(wire.Obj); ok {
 		return r.staticTable(staticRows.Fields)
@@ -3001,12 +3002,7 @@ func (r *renderer) dataGrid(fields map[string]wire.Value) string {
 	columns := gridColumns(fields["columns"])
 	if rows, ok := resolved.(wire.Arr); ok && anyFieldProjected(columns) {
 		_, hasRowAction := fields["onRowClick"]
-		// Phase 1912 — a grid naming a windowStateKey presents its window
-		// (sort → page → window); every other grid is byte-identical.
-		if _, windowed := fields["windowStateKey"].(wire.Str); windowed {
-			return r.windowedGrid(columns, rows, fields, hasRowAction)
-		}
-		return boundGrid(columns, rows, hasRowAction, nil)
+		return r.slicedGrid(columns, rows, fields, hasRowAction)
 	}
 	count := seqLen(resolved)
 	return textElement("div", []attr{
