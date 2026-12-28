@@ -671,9 +671,14 @@ func castCell(ty string, c Cell) (Cell, *EvalError) {
 		}
 		return Cell{}, evalErr(TypeError, "cannot cast to date")
 	case TypeTimestamp, TypeTimestampMs, TypeTimestampUs, TypeTimestampNs:
-		// Phase 2206 — a cast to any unit keeps the instant's one canonical text;
-		// the unit is a statement about the column, not the cell.
+		// Phase 3294 — an instant keeps its one canonical text where the unit holds
+		// its fraction, and is refused, never rounded, where it does not.
 		if c.Kind == TypeTimestamp {
+			s := c.Value.(string)
+			if n := instantFractionDigits(s); n > TimestampUnitDigits[ty] {
+				return Cell{}, evalErr(TypeError, "cannot cast '"+s+"' to "+ty+": a "+ty+
+					" value's fraction is finer than the target unit holds: "+timestampTagOfDigits(n)+" or finer is needed")
+			}
 			return c, nil
 		}
 		if c.Kind == TypeString {

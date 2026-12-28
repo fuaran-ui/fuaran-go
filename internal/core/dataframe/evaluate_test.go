@@ -718,6 +718,65 @@ func TestCastsAnswerAsTheReference(t *testing.T) {
 	}
 }
 
+// Phase 3294: a cast of an instant to a timestamp unit answers the instant where the
+// unit holds its fraction, and is refused where it does not. The value decides, not
+// the type of its column.
+func TestAnInstantIsCastOnlyToAUnitThatHoldsIt(t *testing.T) {
+	refused, answers := exprChecks(t)
+	units := []string{TypeTimestamp, TypeTimestampMs, TypeTimestampUs, TypeTimestampNs}
+	finer := func(s, ty, need string) string {
+		return "cannot cast '" + s + "' to " + ty + ": a " + ty + " value's fraction is finer than the target unit holds: " + need + " or finer is needed"
+	}
+	for _, c := range []struct {
+		fraction string
+		coarsest int
+	}{
+		{"", 0}, {".5", 1}, {".123", 1}, {".1234", 2}, {".000001", 2}, {".1234567", 3}, {".000000001", 3},
+	} {
+		s := "1969-12-31T23:59:59" + c.fraction + "Z"
+		for i, ty := range units {
+			name, e := s+" to "+ty, Cast{Type: ty, Expr: Lit{Cell: CellTimestamp(s)}}
+			if i >= c.coarsest {
+				answers(name, e, CellTimestamp(s))
+			} else {
+				refused(name, e, TypeError, finer(s, ty, units[c.coarsest]))
+			}
+		}
+	}
+	// A null, and a cell whose text is no canonical instant, are cast as they were.
+	for _, ty := range units {
+		for _, c := range []Cell{Null, CellTimestamp("2026-12-25"), CellTimestamp("2026-12-25T10:20:30.50Z")} {
+			answers(fmt.Sprint(c, " to ", ty), Cast{Type: ty, Expr: Lit{Cell: c}}, c)
+		}
+	}
+
+	// The refusal is the cast's own, though no column takes its answer.
+	half, whole := CellTimestamp("2026-12-25T10:20:30.5Z"), CellTimestamp("2026-12-25T10:20:30Z")
+	over := func(c Cell, e ColExpr) (Table, *EvalError) {
+		return EvalPipeline([]Transform{Derive{Name: "o", Expr: e}}, Table{
+			Schema:  Schema{{Name: "t", Type: TypeTimestampMs}},
+			Columns: []Column{{Name: "t", Type: TypeTimestampMs, Cells: []Cell{c}}},
+		})
+	}
+	toSecond := Cast{Type: TypeTimestamp, Expr: Col{Name: "t"}}
+	want := EvalError{Code: TypeError, Detail: finer("2026-12-25T10:20:30.5Z", TypeTimestamp, TypeTimestampMs)}
+	for name, e := range map[string]ColExpr{
+		"written": toSecond,
+		"eq":      Binary{Op: "eq", Left: toSecond, Right: Col{Name: "t"}},
+		"isNull":  IsNull{Expr: toSecond},
+		"back":    Cast{Type: TypeTimestampMs, Expr: toSecond},
+		"string":  Cast{Type: TypeString, Expr: toSecond},
+		"date":    Cast{Type: TypeDate, Expr: toSecond},
+	} {
+		if got, err := over(half, e); err == nil || *err != want {
+			t.Errorf("%s = %v, %v; want %v", name, got, err, &want)
+		}
+		if _, err := over(whole, e); err != nil {
+			t.Errorf("%s over a whole second is refused: %v", name, err)
+		}
+	}
+}
+
 // Phase 3267: dateDiffDays reads the first ten characters of a text and datePart
 // the characters of its part, both counted in UTF-16 units, as the reference does.
 func TestDateTextIsReadAsTheReference(t *testing.T) {
