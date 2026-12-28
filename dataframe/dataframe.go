@@ -18,8 +18,9 @@
 // The implementation is the Core twin in internal/core/dataframe, kept behind an
 // import boundary (see CONTRIBUTING.md, "The Core boundary"). This package forwards
 // every exported identifier to it unchanged, and keeps the two pieces that
-// belong to this host rather than to Core: the encode half of the codec, which
-// lowers into this host's structural wire model, and the bounded text parse.
+// belong to this host rather than to Core: the constructors of this host's
+// structural wire model, which Core's encoder builds with, and the bounded text
+// parse.
 package dataframe
 
 import (

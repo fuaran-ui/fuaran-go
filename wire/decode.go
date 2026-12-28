@@ -1353,7 +1353,7 @@ func decodeBindingTyped(w *walkState, raw any, path string, parse staticParser, 
 					// Sending it through the columnar codec instead ACCUSES it: a
 					// bare `[]` has no first row to take a key set from, so
 					// `normaliseTransformSource` passes the array through
-					// untouched and `decodeFrameSource` reports
+					// untouched and `decodeTransformSource` reports
 					// `WRONG_TYPE … expected object` against a document the
 					// reference hosts decode. That refusal is what kept
 					// `nodes/shared-source-seeded-pair` red on this host.
@@ -1367,7 +1367,7 @@ func decodeBindingTyped(w *walkState, raw any, path string, parse staticParser, 
 					// (didactics byte-identical to the 815 snapshot decode);
 					// the preserved binding stays the stored source.
 					srcRaw := normaliseTransformSource(srcRawOrig)
-					atComputePath(path+".source", func() Value { return decodeFrameSource(srcRaw) })
+					decodeTransformSource(srcRaw, path+".source")
 					source = b
 				default:
 					// WIRE_FORMAT.md §16 — a State wrapper carrying NO payload
@@ -1396,13 +1396,13 @@ func decodeBindingTyped(w *walkState, raw any, path string, parse staticParser, 
 			}
 		default:
 			srcRaw := normaliseTransformSource(srcRawOrig)
-			source = atComputePath(path+".source", func() Value { return decodeFrameSource(srcRaw) })
+			source = decodeTransformSource(srcRaw, path+".source")
 		}
 		if source != nil {
 			s.set("source", source)
 		}
 		if pipeRaw, ok := s.has("pipeline"); ok {
-			pipeline := atComputePath(path+".pipeline", func() Value { return decodeComputePipeline(pipeRaw) })
+			pipeline := decodeTransformPipeline(pipeRaw, path+".pipeline")
 			// Phase 1662 — §21.8's expression-node bound over the pipeline's own
 			// embedded expressions, at DECODE and not at validation: a document that
 			// decodes must not be able to name an unbounded evaluation.
@@ -1430,7 +1430,7 @@ func decodeBindingTyped(w *walkState, raw any, path string, parse staticParser, 
 		// expression over MaxExprNodes.
 		var names []string
 		if exprRaw, ok := s.has("expr"); ok {
-			expr := atComputePath(path+".expr", func() Value { return decodeComputeExpr(exprRaw) })
+			expr := decodeTransformExpr(exprRaw, path+".expr")
 			count := 0
 			if exprWalk(expr, &names, &count) {
 				failExpecting(CodeWrongType, path+".expr",

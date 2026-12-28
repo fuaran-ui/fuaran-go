@@ -601,7 +601,7 @@ fuaran-go/
 ├── go.mod
 ├── doc.go             # package doc + Version
 ├── canonical/         # canonical-JSON primitives — number form + string escaping (forwards to internal/core)
-├── dataframe/         # Compute-layer model, Transform evaluator + codec (forwards to internal/core; keeps the wire-model encode)
+├── dataframe/         # Compute-layer model, Transform evaluator + codec (forwards to internal/core; keeps the bounded parse)
 ├── function/          # function registry + capability model (forwards to internal/core; keeps the bounded parse)
 ├── internal/core/     # the Core twins behind a test-held import boundary — see CONTRIBUTING.md
 ├── wire/              # Node / TreeOp codec + structural model + DecodeError envelope

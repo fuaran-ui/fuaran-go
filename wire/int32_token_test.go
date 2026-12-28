@@ -18,14 +18,14 @@ func TestAWholeNumberOutsideInt32IsRefused(t *testing.T) {
 	lit := `{"$type":"lit","cell":{"$type":"Int","value":#}}`
 	for name, c := range map[string]struct{ document, kept, path, message string }{
 		"pipeline literal": {transformOver(`{"$type":"derive","name":"y","expr":` + lit + `}`),
-			`{"$type":"Int","value":#}`, pipelinePath, "lit.value: expected int"},
+			`{"$type":"Int","value":#}`, pipelinePath, "TYPE_MISMATCH: lit: bad value for Int"},
 		"in-list item": {transformOver(`{"$type":"filter","pred":{"$type":"in","expr":{"$type":"col","name":"x"},"items":[` + lit + `]}}`),
-			`{"$type":"Int","value":#}`, pipelinePath, "lit.value: expected int"},
+			`{"$type":"Int","value":#}`, pipelinePath, "TYPE_MISMATCH: lit: bad value for Int"},
 		"expression literal": {`{"id":"m","kind":{"$type":"Metric","label":"L","value":{"$type":"Expr","expr":` + lit + `}}}`,
-			`{"$type":"Int","value":#}`, exprPath, "lit.value: expected int"},
-		"limit n":      {transformOver(`{"$type":"limit","n":#}`), `"n":#`, pipelinePath, "limit.n: expected int"},
-		"limit count":  {transformOver(`{"$type":"limit","count":#}`), `"n":#`, pipelinePath, "limit.n: expected int"},
-		"limit offset": {transformOver(`{"$type":"limit","n":1,"offset":#}`), `"offset":#`, pipelinePath, "limit.offset: expected int"},
+			`{"$type":"Int","value":#}`, exprPath, "TYPE_MISMATCH: lit: bad value for Int"},
+		"limit n":      {transformOver(`{"$type":"limit","n":#}`), `"n":#`, pipelinePath, "MALFORMED_SHAPE: limit: expected ints"},
+		"limit count":  {transformOver(`{"$type":"limit","count":#}`), `"n":#`, pipelinePath, "MALFORMED_SHAPE: limit: expected ints"},
+		"limit offset": {transformOver(`{"$type":"limit","n":1,"offset":#}`), `"offset":#`, pipelinePath, "MALFORMED_SHAPE: limit: expected ints"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for _, n := range []string{"0", "2147483647", "-2147483648"} {

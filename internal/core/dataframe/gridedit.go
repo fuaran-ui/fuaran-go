@@ -6,7 +6,7 @@ package dataframe
 // application to a table (a typed refusal, never a panic), its inverse read
 // from the table it applies to, the row delta it induces under the grid's
 // declared rowKeyField, an immutable edit history (apply, undo, redo), and the
-// decode half of the GridEdit codec. The encode half lowers into this host's
+// decode half of the GridEdit codec. Its encode half lowers into this host's
 // structural wire model and so lives in the public dataframe package.
 
 import (

@@ -74,15 +74,6 @@ func CellDecimal(text string) (Cell, bool) {
 
 func isNull(c Cell) bool { return c.Kind == "null" }
 
-// CellIsNull reports whether c is the null cell. It and DefaultFor are exported
-// for the encode half of the codec, which lowers into the host's own wire model
-// and so lives outside this boundary; the public dataframe package does not
-// forward them.
-func CellIsNull(c Cell) bool { return isNull(c) }
-
-// DefaultFor is the type-default placeholder a null cell encodes as.
-func DefaultFor(ty string) Cell { return defaultFor(ty) }
-
 // typeOf is the column type a present cell carries ("" for the null).
 func typeOf(c Cell) string {
 	if c.Kind == "null" {

@@ -15,9 +15,8 @@ import (
 // The decode half of the canonical codec for the Compute-layer wire surface.
 // It walks an already-parsed JSON document (json.Number-preserving) against the
 // schema, surfacing the six-code *ColumnError envelope on any wire-shape
-// violation. The encode half lowers into the host's structural wire model, which
-// is the host's own value type, so it lives outside this boundary in the
-// dataframe package, together with the bounded text parse.
+// violation. The encode half is in encode.go. The bounded text parse is the
+// host's, and lives outside this boundary.
 
 // ── Decode ──────────────────────────────────────────────────────────────────
 

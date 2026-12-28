@@ -29,17 +29,18 @@ this host reimplements rather than owns:
 
 - `internal/core/canonical` — the canonical-JSON primitives (number form, key order, string escaping);
 - `internal/core/dataframe` — the Compute-layer model, the `Transform` evaluator, list-parameter
-  substitution, and the decode half of the codec;
+  substitution, and the codec, which the `dataframe` package and the node codec both read and write
+  through;
 - `internal/core/function` — the signature-searchable function registry (`FindBySignature`,
   compose) and the capability model with its `InvocationKey` and declaration codec.
 
 It mirrors `Fuaran.Core`, the public .NET reference these twins certify against (the shared law
 vectors and wire corpus). The public `canonical`, `dataframe` and `function` packages forward every
 exported name to it unchanged, so importers do not change. Two pieces stay in the public packages on
-purpose, because they belong to this host rather than to Core: the dataframe encode half, which lowers
-into this host's structural wire model (`wire.Value`, a closed sum that includes `wire.Node`), and the
-bounded text parse (`wire.ParseBounded`, the §21 limits) in front of `DecodeSource`, `DecodePipeline`
-and `DecodeDeclaration`.
+purpose, because they belong to this host rather than to Core: the constructors of this host's
+structural wire model (`wire.Value`, a closed sum that includes `wire.Node`), which the dataframe
+encoder takes as a parameter, and the bounded text parse (`wire.ParseBounded`, the §21 limits) in
+front of `DecodeSource`, `DecodePipeline` and `DecodeDeclaration`.
 
 The boundary is held by a test, not by convention: `internal/core/boundary_test.go` reads the real
 import graph (`go list -deps -test`) and fails, naming the offending edge, if anything under
