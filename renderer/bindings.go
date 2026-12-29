@@ -242,7 +242,7 @@ func resolveBindingDepth(binding wire.Value, sources BindingSources, depth int) 
 		return wire.Str(sources.Now), nil
 	}
 	// Phase 1663 — the locale-aware numeric projection. Only the
-	// locale-INDEPENDENT cases render; see formatProjection for which, and why
+	// locale-INDEPENDENT cases render; see formatProjectionDepth for which, and why
 	// the rest resolve to absence on this host.
 	if obj.Tag == "Format" {
 		return formatProjectionDepth(obj, sources, depth)
@@ -600,7 +600,7 @@ func ResolveLocaleTag(binding wire.Value, sources BindingSources) (string, bool)
 	return "", false
 }
 
-// formatProjection resolves a Binding.Format's numeric source and projects it to
+// formatProjectionDepth resolves a Binding.Format's numeric source and projects it to
 // a string, or nil for a case this host does not render (see
 // localeIndependentFormats).
 //
@@ -610,10 +610,6 @@ func ResolveLocaleTag(binding wire.Value, sources BindingSources) (string, bool)
 // as an instant in whole Unix-epoch seconds (DateTime's convention) and the sign
 // follows Intl.RelativeTimeFormat's: negative is the past. An unset or
 // unreadable host instant is ABSENCE, for exactly the reason Binding.Now gives.
-func formatProjection(binding wire.Obj, sources BindingSources) (wire.Value, error) {
-	return formatProjectionDepth(binding, sources, 1)
-}
-
 func formatProjectionDepth(binding wire.Obj, sources BindingSources, depth int) (wire.Value, error) {
 	fmtObj, ok := binding.Fields["format"].(wire.Obj)
 	if !ok || !localeIndependentFormats[fmtObj.Tag] {
@@ -652,7 +648,7 @@ func formatProjectionDepth(binding wire.Obj, sources BindingSources, depth int) 
 // Phase 2490 — a Number / Currency / Percent figure may carry a `locale`, which
 // routes it through the host's Binding.Format implementation of the matching
 // Format case. This host's Binding.Format renders no locale-database case
-// (formatProjection answers only the locale-independent ones), so there is no
+// (formatProjectionDepth answers only the locale-independent ones), so there is no
 // formatter to route to: a located figure renders the locale-free form below,
 // which is this host's declared fallback (WIRE_FORMAT, "A figure's locale").
 // The member still decodes and round-trips.
@@ -693,7 +689,7 @@ func formatNumber(format, value wire.Value) string {
 		return formatRelativeEnglish(strValue(fmtObj.Fields["unit"]), num)
 	case "Since":
 		// Phase 1663 — `Format.Since` now RENDERS on this host, through
-		// formatProjection, where the host instant (BindingSources.Now) lives.
+		// formatProjectionDepth, where the host instant (BindingSources.Now) lives.
 		// This arm is the CELL vocabulary's, and CellFormat carries no `Since`
 		// case, so it is unreachable from the wire: the decoder refuses the tag
 		// in a cell position. It is kept because its answer is the honest one for

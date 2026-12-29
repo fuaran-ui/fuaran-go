@@ -124,16 +124,12 @@ func normaliseLiveRows(v wire.Value) wire.Value {
 	return wire.Obj{Fields: map[string]wire.Value{"columns": wire.Obj{Fields: cols}}}
 }
 
-// liveInputTable materialises a LIVE source's current data as the pipeline's
+// liveInputTableDepth materialises a LIVE source's current data as the pipeline's
 // input table: the host-resolved value when the store is seeded, else the
 // binding's carried defaultValue (the initial snapshot), else the empty table
 // (a Selection / Query with nothing yet — the pipeline evaluates over zero
 // rows). A non-tabular value is an error, so the caller renders absence
 // rather than a wrong value.
-func liveInputTable(obj wire.Obj, sources BindingSources) (dataframe.Table, error) {
-	return liveInputTableDepth(obj, sources, 1)
-}
-
 func liveInputTableDepth(obj wire.Obj, sources BindingSources, depth int) (dataframe.Table, error) {
 	v, err := resolveBindingDepth(obj, sources, depth)
 	if err != nil {
