@@ -346,8 +346,10 @@ from the reference driver, which re-checks declared rules server-side
 unconditionally, and it is recorded rather than closed — see "Known gaps" below.
 
 **Known gaps, named so their absence is a decision rather than a claim.** The
-form projection is a generic labelled `<input>`: this host emits neither the
-control's `type` nor its `required` state nor its declared `rule` as HTML
+form projection draws a real control for `Choice`, `SegmentedChoice`, `Combobox`,
+`Tokens`, `Rating`, `Color`, `Slider` and `Curve`. Every other field kind is a
+generic labelled `<input>` with neither the control's `type` nor its `required`
+state (a password `Text` has its `type`), and no kind emits its declared `rule` as HTML
 constraint attributes, so adding rule attributes alone would put one constraint
 on a control that models none of the others. And the driver has no server-side
 re-check of field rules. Both are form-fidelity work, older and wider than the
@@ -804,5 +806,26 @@ A figure also shows more of what it reads:
   `Number` and `SignificantDigits` (`1.5 km`), and its label, or its name where it states only a
   unit, is the caption where the Metric's `label` resolves empty. The section's other three read
   sites (a grid header, an axis title, an accessible name) are not drawn by this host yet.
+
+It rides the current unreleased version.
+
+## The options of a choice field — Phase 3301
+
+A form's `Choice` and `SegmentedChoice` fields **now show their options**, where each drew an empty
+text box. A consumer that compares rendered markup sees both move:
+
+| Field | Now |
+|---|---|
+| `Choice` | a `<select class="fuaran-form-select">`: a first option `—` that holds no value, then the options |
+| `SegmentedChoice`, horizontal (the default) | a `role="radiogroup"` of `role="radio"` buttons with one tab stop |
+| `SegmentedChoice`, vertical | a `<fieldset>` of native radios |
+
+The option the field's value names is the chosen one. A value that no option offers chooses none. A
+required `Choice` carries `required`; a required `SegmentedChoice` says so in its label. A field with
+no `value` slot reads the state its own id names, as every field does.
+
+All the option lists (`Select`, `Combobox`, `Tokens` and these two) are now read in one place, and
+**a source that could not cross the wire** (`"<opaque>"`, WIRE_FORMAT.md §5) offers no option in any
+of them, where a `Select`, a `Combobox` and a `Tokens` field each offered one named `<opaque>`.
 
 It rides the current unreleased version.

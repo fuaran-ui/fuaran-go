@@ -2,15 +2,17 @@ package renderer
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/fuaran-ui/fuaran-go/wire"
 )
 
-// Real SSR controls for `Rating`, `Color` and `Tokens` (Phase 1677).
+// Real SSR controls for form-field kinds: `Rating`, `Color` and `Tokens` (Phase
+// 1677), `Choice` and `SegmentedChoice` (Phase 3301).
 //
-// Until this file, every form-field kind except `Combobox` rendered through ONE
+// Until Phase 1677, every form-field kind except `Combobox` rendered through ONE
 // generic floor — a bare `<input class="fuaran-form-field-control">` with no
 // type, no value and no per-kind class. That is not an austere floor so much as
 // an absent one: a `Color` field rendered a text box that could not show the
@@ -181,6 +183,99 @@ func fieldValueBinding(kind wire.Obj, fieldID string) wire.Value {
 	return wire.Obj{Tag: "State", Fields: map[string]wire.Value{"key": wire.Str(fieldID)}}
 }
 
+// isRequired says whether a field declares itself required.
+func isRequired(field wire.Obj) bool {
+	req, ok := field.Fields["required"].(wire.Bool)
+	return ok && bool(req)
+}
+
+// requiredAttr is a required field's attribute on its control, and nothing otherwise.
+func requiredAttr(field wire.Obj) []attr {
+	if isRequired(field) {
+		return []attr{{"required", ""}}
+	}
+	return nil
+}
+
+// chosen is the value a field that picks one option holds. An empty text is no
+// choice, as an unresolved slot is.
+func (r *renderer) chosen(kind wire.Obj, fieldID string) string {
+	return strValue(r.resolve(fieldValueBinding(kind, fieldID)))
+}
+
+// choiceField is a native `<select>`. Its first option, `—`, holds no value: it makes
+// "no choice" something a reader can pick again, and it is the selected one while
+// nothing is chosen. A chosen value that no option offers selects none of them.
+func (r *renderer) choiceField(field wire.Obj, fieldID string, kind wire.Obj) string {
+	attrs := []attr{
+		{"class", "fuaran-form-select"},
+		{"id", fieldID},
+		{"data-fuaran-field", fieldID},
+	}
+	attrs = append(attrs, requiredAttr(field)...)
+	current := r.chosen(kind, fieldID)
+	opts, _ := r.options(kind.Fields["options"])
+	return element("select", attrs, selectOption{"", "—"}.element(current == "")+optionElements(opts, current))
+}
+
+// segmentedChoiceField shows every option at once. Horizontal, the default, is a
+// `radiogroup` of buttons with one tab stop: the chosen option, or the first while
+// nothing offered is chosen. Vertical is a fieldset of native radios, which a reader
+// can change with no script. The reference puts `required` on neither, so the label's
+// asterisk is what says it here too.
+func (r *renderer) segmentedChoiceField(fieldID string, kind wire.Obj) string {
+	opts, _ := r.options(kind.Fields["options"])
+	current := r.chosen(kind, fieldID)
+	optionID := func(i int) string { return fieldID + "-opt-" + strconv.Itoa(i) }
+	var items strings.Builder
+
+	if strValue(kind.Fields["orientation"]) == "Vertical" {
+		items.WriteString(textElement("legend", []attr{{"class", "fuaran-segmented-legend"}}, fieldID))
+		for i, o := range opts {
+			attrs := []attr{{"type", "radio"}, {"id", optionID(i)}, {"name", fieldID}, {"value", o.value}}
+			if current != "" && o.value == current {
+				attrs = append(attrs, attr{"checked", ""})
+			}
+			items.WriteString(element("div", []attr{{"class", "fuaran-segmented-row"}},
+				voidElement("input", attrs)+textElement("label", []attr{{"for", optionID(i)}}, o.label)))
+		}
+		return element("fieldset", []attr{
+			{"class", "fuaran-segmented-vertical"},
+			{"aria-orientation", "vertical"},
+			{"data-fuaran-field", fieldID},
+		}, items.String())
+	}
+
+	active := -1
+	if current != "" {
+		active = slices.IndexFunc(opts, func(o selectOption) bool { return o.value == current })
+	}
+	for i, o := range opts {
+		checked, tabIndex := "false", "-1"
+		if i == active {
+			checked = "true"
+		}
+		if i == max(active, 0) {
+			tabIndex = "0"
+		}
+		items.WriteString(textElement("button", []attr{
+			{"class", "fuaran-segmented-option"},
+			{"type", "button"},
+			{"id", optionID(i)},
+			{"aria-checked", checked},
+			{"role", "radio"},
+			{"tabIndex", tabIndex},
+		}, o.label))
+	}
+	return element("div", []attr{
+		{"class", "fuaran-segmented-horizontal"},
+		{"id", fieldID},
+		{"role", "radiogroup"},
+		{"aria-orientation", "horizontal"},
+		{"data-fuaran-field", fieldID},
+	}, items.String())
+}
+
 // colorField — a native `<input type="color">` IS the control, so there is no
 // approximation here at all: the user agent supplies the picker, the keyboard
 // interaction and the accessible semantics.
@@ -200,9 +295,7 @@ func (r *renderer) colorField(field wire.Obj, fieldID string, kind wire.Obj) str
 		{"data-fuaran-field", fieldID},
 		{"type", "color"},
 	}
-	if req, ok := field.Fields["required"].(wire.Bool); ok && bool(req) {
-		attrs = append(attrs, attr{"required", ""})
-	}
+	attrs = append(attrs, requiredAttr(field)...)
 	attrs = append(attrs, attr{"value", value})
 	return voidElement("input", attrs)
 }
@@ -241,25 +334,7 @@ func (r *renderer) tokensField(field wire.Obj, fieldID string, kind wire.Obj) st
 	// A suggestion source is OPTIONAL, and an absent one emits no `list`
 	// attribute at all rather than one pointing at an empty datalist: an empty
 	// popup that opens on focus is worse than no popup.
-	var options strings.Builder
-	hasSuggestions := false
-	if raw, ok := kind.Fields["suggestions"]; ok && raw != nil {
-		if resolved, ok := r.resolve(raw).(wire.Arr); ok {
-			hasSuggestions = true
-			for _, opt := range resolved {
-				optObj, ok := opt.(wire.Obj)
-				if !ok {
-					continue
-				}
-				optValue := strValue(optObj.Fields["value"])
-				optLabel := optValue
-				if l, ok := optObj.Fields["label"]; ok {
-					optLabel = r.text(l)
-				}
-				options.WriteString(textElement("option", []attr{{"value", optValue}}, optLabel))
-			}
-		}
-	}
+	suggestions, hasSuggestions := r.options(kind.Fields["suggestions"])
 
 	constrained := "true"
 	if v, ok := kind.Fields["allowFreeText"].(wire.Bool); ok && bool(v) {
@@ -287,14 +362,12 @@ func (r *renderer) tokensField(field wire.Obj, fieldID string, kind wire.Obj) st
 		attr{"autocomplete", "off"},
 		attr{"data-fuaran-tokens-constrained", constrained},
 	)
-	if req, ok := field.Fields["required"].(wire.Bool); ok && bool(req) {
-		inputAttrs = append(inputAttrs, attr{"required", ""})
-	}
+	inputAttrs = append(inputAttrs, requiredAttr(field)...)
 	inputAttrs = append(inputAttrs, attr{"value", strings.Join(tokens, tokensSeparator)})
 
 	inner := voidElement("input", inputAttrs)
 	if hasSuggestions {
-		inner += element("datalist", []attr{{"id", listID}}, options.String())
+		inner += element("datalist", []attr{{"id", listID}}, optionElements(suggestions, ""))
 	}
 	return element("span", []attr{{"class", "fuaran-tokens"}}, inner)
 }

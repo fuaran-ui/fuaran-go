@@ -2201,15 +2201,7 @@ func (r *renderer) renderGroupedOptions(source, placeholder, groups wire.Value) 
 	if placeholder != nil {
 		items.WriteString(textElement("option", []attr{{"value", ""}}, r.text(placeholder)))
 	}
-	resolved, _ := r.resolve(source).(wire.Arr)
-	option := func(opt wire.Obj) string {
-		value := strValue(opt.Fields["value"])
-		labelText := value
-		if label, ok := opt.Fields["label"]; ok {
-			labelText = r.text(label)
-		}
-		return textElement("option", []attr{{"value", value}}, labelText)
-	}
+	opts, _ := r.options(source)
 	named := map[string]bool{}
 	for _, g := range gs {
 		group, _ := g.(wire.Obj)
@@ -2221,16 +2213,16 @@ func (r *renderer) renderGroupedOptions(source, placeholder, groups wire.Value) 
 			}
 		}
 		var inner strings.Builder
-		for _, opt := range resolved {
-			if o, ok := opt.(wire.Obj); ok && members[strValue(o.Fields["value"])] {
-				inner.WriteString(option(o))
+		for _, o := range opts {
+			if members[o.value] {
+				inner.WriteString(o.element(false))
 			}
 		}
 		items.WriteString(element("optgroup", []attr{{"label", strValue(group.Fields["label"])}}, inner.String()))
 	}
-	for _, opt := range resolved {
-		if o, ok := opt.(wire.Obj); ok && !named[strValue(o.Fields["value"])] {
-			items.WriteString(option(o))
+	for _, o := range opts {
+		if !named[o.value] {
+			items.WriteString(o.element(false))
 		}
 	}
 	return items.String()
@@ -2241,21 +2233,62 @@ func (r *renderer) renderOptions(source, placeholder wire.Value) string {
 	if placeholder != nil {
 		items.WriteString(textElement("option", []attr{{"value", ""}}, r.text(placeholder)))
 	}
-	if resolved, ok := r.resolve(source).(wire.Arr); ok {
-		for _, opt := range resolved {
-			optObj, ok := opt.(wire.Obj)
-			if !ok {
-				continue
-			}
-			value := strValue(optObj.Fields["value"])
-			labelText := value
-			if label, ok := optObj.Fields["label"]; ok {
-				labelText = r.text(label)
-			}
-			items.WriteString(textElement("option", []attr{{"value", value}}, labelText))
-		}
+	opts, _ := r.options(source)
+	return items.String() + optionElements(opts, "")
+}
+
+// optionElements are a list's options in order, those of the chosen value selected.
+// An empty chosen value selects none.
+func optionElements(opts []selectOption, chosen string) string {
+	var items strings.Builder
+	for _, o := range opts {
+		items.WriteString(o.element(chosen != "" && o.value == chosen))
 	}
 	return items.String()
+}
+
+// selectOption is one option of an options source: the value it submits, and the
+// text it shows, which is the value where the option states no label.
+type selectOption struct{ value, label string }
+
+// element is the option as a <select> and a <datalist> hold it.
+func (o selectOption) element(selected bool) string {
+	attrs := []attr{{"value", o.value}}
+	if selected {
+		attrs = append(attrs, attr{"selected", ""})
+	}
+	return textElement("option", attrs, o.label)
+}
+
+// opaqueOption is the value and the label of the §5 placeholder option, which stands
+// for a source that could not cross the wire.
+const opaqueOption = "<opaque>"
+
+// options reads the options a source resolves to, for every control that offers a
+// choice. It is false where the source resolves to no list at all. The placeholder is
+// no option.
+func (r *renderer) options(source wire.Value) ([]selectOption, bool) {
+	resolved, ok := r.resolve(source).(wire.Arr)
+	if !ok {
+		return nil, false
+	}
+	opts := make([]selectOption, 0, len(resolved))
+	for _, raw := range resolved {
+		obj, ok := raw.(wire.Obj)
+		if !ok {
+			continue
+		}
+		value := strValue(obj.Fields["value"])
+		label := value
+		if l, ok := obj.Fields["label"]; ok {
+			if value == opaqueOption && strValue(l) == opaqueOption {
+				continue
+			}
+			label = r.text(l)
+		}
+		opts = append(opts, selectOption{value, label})
+	}
+	return opts, true
 }
 
 func (r *renderer) form(fields map[string]wire.Value) string {
@@ -2279,20 +2312,21 @@ func (r *renderer) formField(field wire.Obj) string {
 	// `div.fuaran-form-field > label.fuaran-form-label[for] + control[id,
 	// data-fuaran-field] + help`, the label reading "Label *" when required.
 	labelText := r.text(field.Fields["label"])
-	if req, ok := field.Fields["required"].(wire.Bool); ok && bool(req) {
+	if isRequired(field) {
 		labelText += " *"
 	}
 	label := textElement("label", []attr{{"class", "fuaran-form-label"}, {"for", fieldID}}, labelText)
 	kind, _ := field.Fields["kind"].(wire.Obj)
 	var control string
-	// Phase 1677 — three kinds that used to fall through to the bare-input floor
-	// now render real controls (see renderer/form_controls.go). Every remaining
-	// kind still floors on the untyped input: the roster's fallback asks for more
-	// than that from all of them, and closing the rest is further work rather
-	// than something this switch is pretending to have done.
+	// A kind with a case here draws its real control (renderer/form_controls.go).
+	// Every other kind still floors on the untyped input, which is further work.
 	switch kind.Tag {
 	case "Combobox":
 		control = r.combobox(field, fieldID, kind)
+	case "Choice":
+		control = r.choiceField(field, fieldID, kind)
+	case "SegmentedChoice":
+		control = r.segmentedChoiceField(fieldID, kind)
 	case "Rating":
 		control = r.ratingField(field, fieldID, kind)
 	case "Color":
@@ -2371,29 +2405,12 @@ func (r *renderer) combobox(field wire.Obj, fieldID string, kind wire.Obj) strin
 		{"autocomplete", "off"},
 		{"data-fuaran-combobox-constrained", constrained},
 	}
-	if req, ok := field.Fields["required"].(wire.Bool); ok && bool(req) {
-		inputAttrs = append(inputAttrs, attr{"required", ""})
-	}
+	inputAttrs = append(inputAttrs, requiredAttr(field)...)
 	inputAttrs = append(inputAttrs, attr{"value", value})
 
-	var options strings.Builder
-	if resolved, ok := r.resolve(kind.Fields["options"]).(wire.Arr); ok {
-		for _, opt := range resolved {
-			optObj, ok := opt.(wire.Obj)
-			if !ok {
-				continue
-			}
-			optValue := strValue(optObj.Fields["value"])
-			optLabel := optValue
-			if l, ok := optObj.Fields["label"]; ok {
-				optLabel = r.text(l)
-			}
-			options.WriteString(textElement("option", []attr{{"value", optValue}}, optLabel))
-		}
-	}
 	return element("span", []attr{{"class", "fuaran-combobox"}},
 		voidElement("input", inputAttrs)+
-			element("datalist", []attr{{"id", listID}}, options.String()))
+			element("datalist", []attr{{"id", listID}}, r.renderOptions(kind.Fields["options"], nil)))
 }
 
 func (r *renderer) fileUpload(fields map[string]wire.Value) string {

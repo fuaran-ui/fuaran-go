@@ -44,25 +44,12 @@ func assertDrawsBoundOptions(t *testing.T, doc string) {
 	for _, l := range boundOptionLabels {
 		var got []string
 		for _, m := range optionTag.FindAllStringSubmatch(renderBoundOption(t, doc, l.label), -1) {
-			got = append(got, m[1]+"="+m[2])
+			if m[2] != "—" { // a Choice's own first option
+				got = append(got, m[1]+"="+m[2])
+			}
 		}
 		if want := "a=" + l.text + " b=Bee"; strings.Join(got, " ") != want {
 			t.Errorf("%s: drew %q, want %q", l.name, strings.Join(got, " "), want)
-		}
-	}
-}
-
-// A Choice and a SegmentedChoice field draw a bare input here whatever their options
-// are, so the bound label must leave that input exactly as a plain one does.
-func assertDrawsBareInput(t *testing.T, doc string) {
-	t.Helper()
-	plain := renderBoundOption(t, doc, `"A"`)
-	if !strings.Contains(plain, "<input") {
-		t.Fatalf("a plain label drew no input: %s", plain)
-	}
-	for _, l := range boundOptionLabels {
-		if got := renderBoundOption(t, doc, l.label); got != plain {
-			t.Errorf("%s: drew %s, want %s", l.name, got, plain)
 		}
 	}
 }
@@ -83,12 +70,15 @@ func TestTokensDrawsABoundOptionLabel(t *testing.T) {
 	assertDrawsBoundOptions(t, optionField(`{"$type":"Tokens","suggestions":"@O@"}`))
 }
 
-func TestChoiceDrawsItsInputUnderABoundOptionLabel(t *testing.T) {
-	assertDrawsBareInput(t, optionField(`{"$type":"Choice","options":"@O@"}`))
+func TestChoiceDrawsABoundOptionLabel(t *testing.T) {
+	assertDrawsBoundOptions(t, optionField(`{"$type":"Choice","options":"@O@"}`))
 }
 
-func TestSegmentedChoiceDrawsItsInputUnderABoundOptionLabel(t *testing.T) {
-	assertDrawsBareInput(t, optionField(`{"$type":"SegmentedChoice","options":"@O@"}`))
+func TestSegmentedChoiceDrawsABoundOptionLabel(t *testing.T) {
+	for _, l := range boundOptionLabels {
+		html := renderBoundOption(t, optionField(`{"$type":"SegmentedChoice","options":"@O@"}`), l.label)
+		mustContain(t, html, ` tabIndex="0">`+l.text+`</button>`, ` tabIndex="-1">Bee</button>`)
+	}
 }
 
 // A default list whose label nests bindings past the limit cannot be read, so it
