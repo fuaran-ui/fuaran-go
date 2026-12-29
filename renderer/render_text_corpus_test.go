@@ -174,11 +174,11 @@ func renderTextSlot(t *testing.T, corpus string, v renderTextVector) string {
 		// Through the renderer's OWN projection (metricValueText), not a second
 		// copy of it — the claim is about what this host renders, so a checker
 		// that spelled the em-dash itself would pass while the renderer diverged.
-		value, err := resolveScalarNumber(target.Kind.Fields[reader.field], sources)
+		read, err := resolveFigure(target.Kind.Fields[reader.field], sources)
 		if err != nil {
 			t.Fatalf("vector %s: resolution reported an error: %v", v.ID, err)
 		}
-		return metricValueText(target.Kind.Fields, value)
+		return metricValueText(target.Kind.Fields, read)
 	}
 	text, err := renderText(target.Kind.Fields[reader.field], sources)
 	if err != nil {

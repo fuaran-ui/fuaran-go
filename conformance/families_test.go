@@ -83,7 +83,7 @@ var hostCorpusFamilies = map[string]any{
 	"chain":                          "covered", // conformance/chain_test.go
 	"custom-placeholder":             "covered", // TestCustomPlaceholderCorpus
 	"dag":                            "covered",
-	"formatting":                     familyPending("the host formatter is not yet certified against the golden; carried by fuaran#2328"),
+	"formatting":                     "covered", // TestFormattingCorpus
 	"merge-conformance":              "covered",
 	"sanitization":                   "covered",
 	"row-encode":                     "covered",

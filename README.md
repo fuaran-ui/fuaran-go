@@ -777,3 +777,32 @@ at a position the vocabulary declares to hold one (§27.8.2); a form field carri
 - the message, which is diagnostic prose per host.
 
 It rides the current unreleased version.
+
+## The number text of a figure, and the field it reads — Phase 3300
+
+A figure is a Metric's value, trend and comparisons, a LabelValueRow's value and a formatted grid
+cell. **Its number text changed**: it is now the text WIRE_FORMAT.md §27.8.2's `formatting` family
+states, byte for byte, and `conformance/formatting_test.go` draws every vector in all five places.
+A consumer that compares rendered markup sees it move:
+
+| Figure | Before | Now |
+|---|---|---|
+| 2800581.337, no format | `2.800581337e+06` | `2800581.337` |
+| 1234 to three significant digits | `1.23e+03` | `1230` |
+| 83.125 to two places | `83.12` | `83.13` |
+| a negative zero to two places | `-0.00` | `0.00` |
+| an infinity | `+Inf` | `Infinity` |
+
+A `decimals` or `digits` outside the range JavaScript takes (0 to 100, 1 to 100) draws at the
+nearest end of it. A plain text slot keeps the number text it had.
+
+A figure also shows more of what it reads:
+
+- **A decimal cell** draws at its nearest float, where it drew the em-dash. A grid's `rowTotal` reads
+  a whole decimal the same way. A decimal past the float range still draws the em-dash.
+- **A Metric's field** (§3.6.27, read site 3): its unit follows the figure under no format, `None`,
+  `Number` and `SignificantDigits` (`1.5 km`), and its label, or its name where it states only a
+  unit, is the caption where the Metric's `label` resolves empty. The section's other three read
+  sites (a grid header, an axis title, an accessible name) are not drawn by this host yet.
+
+It rides the current unreleased version.

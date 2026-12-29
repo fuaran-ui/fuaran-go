@@ -179,8 +179,8 @@ func (r *renderer) text(ts wire.Value) string {
 	return s
 }
 
-// scalarNumber / scalarText / scalarBool / source are the renderer's views of
-// the four derived seams, on `resolve`'s pattern: resolve, record, hand back the
+// scalarNumber / figure / scalarText / scalarBool / source are the renderer's
+// views of the derived seams, on `resolve`'s pattern: resolve, record, hand back the
 // value the ~40 markup-splicing call sites already expect. The seams themselves
 // return the error so a NON-renderer caller (the islands emission, a host
 // embedding this package) still sees it.
@@ -188,6 +188,12 @@ func (r *renderer) scalarNumber(binding wire.Value) wire.Value {
 	v, err := resolveScalarNumber(binding, r.sources)
 	r.note(err)
 	return v
+}
+
+func (r *renderer) figure(binding wire.Value) figure {
+	read, err := resolveFigure(binding, r.sources)
+	r.note(err)
+	return read
 }
 
 func (r *renderer) scalarText(binding wire.Value) (string, bool) {
@@ -1080,25 +1086,35 @@ func (r *renderer) markdown(fields map[string]wire.Value) string {
 // day it is written and never again.
 // It takes the ALREADY-RESOLVED value rather than resolving again, so the one
 // call site that also needs the resolution for its loading branch does not
-// resolve twice (and does not report the same diagnostic twice).
-func metricValueText(fields map[string]wire.Value, value wire.Value) string {
-	if value == nil {
+// resolve twice (and does not report the same diagnostic twice). The unit of the
+// field the value was read from follows the figure (WIRE_FORMAT §3.6.27, site 3),
+// and never the em-dash, which read no value.
+func metricValueText(fields map[string]wire.Value, read figure) string {
+	if read.value == nil {
 		return emDash
 	}
-	return formatNumber(fields["format"], value)
+	text := formatNumber(fields["format"], read.value)
+	if unit := figureUnit(fields["format"], read.field); unit != "" {
+		text += " " + unit
+	}
+	return text
 }
 
 func (r *renderer) metric(node wire.Node, fields map[string]wire.Value) string {
-	value := r.scalarNumber(fields["value"])
-	if value == nil {
+	read := r.figure(fields["value"])
+	if read.value == nil {
 		if loading, ok := r.stateLoading(node); ok {
 			return r.renderNode(loading)
 		}
 	}
 	tone := lowerEnum(styleOf(node).Fields["tone"], "Default")
-	valueText := metricValueText(fields, value)
+	valueText := metricValueText(fields, read)
+	caption := r.text(fields["label"])
+	if caption == "" {
+		caption = fieldCaption(read.field)
+	}
 	var parts strings.Builder
-	parts.WriteString(textElement("div", []attr{{"class", "fuaran-metric-label"}}, r.text(fields["label"])))
+	parts.WriteString(textElement("div", []attr{{"class", "fuaran-metric-label"}}, caption))
 	parts.WriteString(textElement("div", []attr{{"class", "fuaran-metric-value"}}, valueText))
 	// Phase 668 sweep — the trend slot is a SCALAR-BOUND slot exactly like the
 	// value, and this host was dropping it entirely: a Metric declaring a trend

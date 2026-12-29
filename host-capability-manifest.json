@@ -69,9 +69,7 @@
     "elicitation-round-trip": "covered",
     "envelope-reject": "covered",
     "envelope-round-trip": "covered",
-    "formatting": {
-      "pending": "the host formatter is not yet certified against the golden; carried by fuaran#2328"
-    },
+    "formatting": "covered",
     "grid-edit": "covered",
     "grid-window-writer": {
       "notApplicable": "this host renders a grid as static HTML and has no grid viewport, so nothing it runs measures a viewport or writes a window descriptor"

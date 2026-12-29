@@ -457,28 +457,32 @@ const (
 	scalarError                         // ambiguous (>1×1) or a failed pipeline — loud, never a silent first cell
 )
 
-// evalScalarTransform evaluates a `Transform` binding in a SCALAR slot to its
+// evalScalarCell evaluates a `Transform` binding in a SCALAR slot to its
 // single result cell under the Phase 632 1×1 law: exactly one row × one column
 // resolves (a non-null cell); ambiguity (>1 row or >1 column) is a loud miss
 // (scalarError — never a silent first cell); an empty result renders absence
 // (scalarEmpty), EXCEPT a trailing global single-`count` groupBy over an empty
 // frame, which resolves 0 (the count of nothing is 0).
 //
-// Phase 1667 — the third return is a RESOLUTION failure only, on the same
+// The second return is the BOUND FIELD (WIRE_FORMAT §3.6.27): the result
+// schema's one entry, whatever the outcome, and nil where the result has more
+// columns than one or the evaluation failed.
+//
+// Phase 1667 — the last return is a RESOLUTION failure only, on the same
 // rule resolveSource follows: the outcome vocabulary above already says
 // everything a slot needs about an unevaluable pipeline, and a resolution
 // failure is a fact about the document that no outcome can carry.
-func evalScalarTransform(t wire.Obj, sources BindingSources) (wire.Value, scalarOutcome, error) {
-	return evalScalarTransformDepth(t, sources, 1)
-}
-
-func evalScalarTransformDepth(t wire.Obj, sources BindingSources, depth int) (wire.Value, scalarOutcome, error) {
+func evalScalarCell(t wire.Obj, sources BindingSources, depth int) (dataframe.Cell, *dataframe.SchemaEntry, scalarOutcome, error) {
 	if depth > wire.MaxNodeDepth {
-		return nil, scalarError, ErrBindingDepthExceeded
+		return dataframe.Null, nil, scalarError, ErrBindingDepthExceeded
 	}
 	table, err := evalTransformFrameDepth(t, sources, depth)
 	if err != nil {
-		return nil, scalarError, asResolutionFailure(err)
+		return dataframe.Null, nil, scalarError, asResolutionFailure(err)
+	}
+	var field *dataframe.SchemaEntry
+	if len(table.Schema) == 1 {
+		field = &table.Schema[0]
 	}
 	cols := len(table.Columns)
 	rows := 0
@@ -488,17 +492,27 @@ func evalScalarTransformDepth(t wire.Obj, sources BindingSources, depth int) (wi
 	if rows == 1 && cols == 1 {
 		cell := table.Columns[0].Cells[0]
 		if cell.Kind == dataframe.Null.Kind {
-			return nil, scalarEmpty, nil
+			return dataframe.Null, field, scalarEmpty, nil
 		}
-		return cellToWire(cell), scalarResolved, nil
+		return cell, field, scalarResolved, nil
 	}
 	if rows == 0 {
 		if trailingGlobalCount(t) {
-			return wire.Int(0), scalarResolved, nil
+			return dataframe.CellInt(0), field, scalarResolved, nil
 		}
-		return nil, scalarEmpty, nil
+		return dataframe.Null, field, scalarEmpty, nil
 	}
-	return nil, scalarError, nil
+	return dataframe.Null, field, scalarError, nil
+}
+
+// evalScalarTransformDepth is evalScalarCell for a slot that reads the cell as a
+// wire value and shows nothing of its field.
+func evalScalarTransformDepth(t wire.Obj, sources BindingSources, depth int) (wire.Value, scalarOutcome, error) {
+	cell, _, outcome, err := evalScalarCell(t, sources, depth)
+	if outcome != scalarResolved {
+		return nil, outcome, err
+	}
+	return cellToWire(cell), outcome, err
 }
 
 // trailingGlobalCount reports a pipeline ending in a global single-`count`
@@ -691,44 +705,97 @@ func selectSwitchCase(cases wire.Value, selector string, selectorResolved bool, 
 	return wire.Node{}, false, firstErr
 }
 
-// resolveScalarNumber resolves a numeric-slot binding (Metric / LabelValueRow
-// value) to a wire numeric value, or nil when unresolved / ambiguous / empty. A
-// `Transform` yields its 1×1 result cell, admitted only when numeric (a text /
-// bool / date cell in a numeric slot renders absence, never a wrong number);
-// every other binding resolves via resolveBinding unchanged, so non-Transform
-// slots keep their established behaviour.
-func resolveScalarNumber(binding wire.Value, sources BindingSources) (wire.Value, error) {
-	return resolveScalarNumberDepth(binding, sources, 1)
+// figure is what a numeric slot reads: the value, nil when unresolved /
+// ambiguous / empty; the field it was read from, where its binding is a
+// `Transform` (WIRE_FORMAT §3.6.27); and whether the cell was a decimal.
+type figure struct {
+	value   wire.Value
+	field   *dataframe.SchemaEntry
+	decimal bool
 }
 
-func resolveScalarNumberDepth(binding wire.Value, sources BindingSources, depth int) (wire.Value, error) {
+// resolveFigure resolves a numeric-slot binding (a Metric's value, trend and
+// comparisons, a LabelValueRow's value, a grid's row total). A `Transform` and an
+// `Expr` (Phase 1534) yield their 1×1 result cell, admitted only when numeric (a
+// text / bool / date cell in a numeric slot renders absence, never a wrong
+// number), a decimal at its nearest float; every other binding resolves via
+// resolveBinding unchanged, so other slots keep their established behaviour.
+func resolveFigure(binding wire.Value, sources BindingSources) (figure, error) {
+	return resolveFigureDepth(binding, sources, 1)
+}
+
+func resolveFigureDepth(binding wire.Value, sources BindingSources, depth int) (figure, error) {
 	if depth > wire.MaxNodeDepth {
-		return nil, ErrBindingDepthExceeded
+		return figure{}, ErrBindingDepthExceeded
 	}
-	if e, ok := exprBinding(binding); ok {
-		// Phase 1534 — the scalar expression. Admitted only when numeric, on the
-		// same rule the Transform arm below follows: a text / bool / date cell in
-		// a numeric slot renders absence, never a wrong number.
-		cell, outcome, err := evalScalarTransformDepth(e, sources, depth)
-		if outcome != scalarResolved {
-			return nil, err
+	pipeline, isExpr := exprBinding(binding)
+	if !isExpr {
+		transform, ok := transformBinding(binding)
+		if !ok {
+			value, err := resolveBindingAtDepth(binding, sources, idl.TFloat, depth)
+			return figure{value: value}, err
 		}
-		switch cell.(type) {
-		case wire.Int, wire.Float:
-			return cell, err
-		}
-		return nil, err
+		pipeline = transform
 	}
-	if t, ok := transformBinding(binding); ok {
-		cell, outcome, err := evalScalarTransformDepth(t, sources, depth)
-		if outcome != scalarResolved {
-			return nil, err
-		}
-		switch cell.(type) {
-		case wire.Int, wire.Float:
-			return cell, err
-		}
-		return nil, err
+	cell, field, outcome, err := evalScalarCell(pipeline, sources, depth)
+	if isExpr {
+		field = nil // an expression reads no field; the entry is its scaffolding's
 	}
-	return resolveBindingAtDepth(binding, sources, idl.TFloat, depth)
+	read := figure{field: field}
+	if outcome != scalarResolved {
+		return read, err
+	}
+	switch cell.Kind {
+	case dataframe.TypeInt, dataframe.TypeFloat:
+		read.value = cellToWire(cell)
+	case dataframe.TypeDecimal:
+		read.decimal = true
+		// A decimal past the float range has no nearest float: absence.
+		if f, ok := dataframe.DecimalToFloat(cell.Value.(string)); ok {
+			read.value = wire.Float(f)
+		}
+	}
+	return read, err
+}
+
+// resolveScalarNumber is resolveFigure's value, for a slot that shows nothing of
+// the field it reads.
+func resolveScalarNumber(binding wire.Value, sources BindingSources) (wire.Value, error) {
+	read, err := resolveFigure(binding, sources)
+	return read.value, err
+}
+
+// The texts a bound field supplies to a figure (WIRE_FORMAT §3.6.27, site 3).
+
+// unitText is the field's canonical unit text, or "" where it states no unit or
+// the dimensionless 1.
+func unitText(field *dataframe.SchemaEntry) string {
+	if field == nil || field.Unit == nil {
+		return ""
+	}
+	if text := field.Unit.String(); text != "1" {
+		return text
+	}
+	return ""
+}
+
+// figureUnit is the unit that follows a figure: the field's, under the formats
+// that state none of their own.
+func figureUnit(format wire.Value, field *dataframe.SchemaEntry) string {
+	if f, ok := format.(wire.Obj); ok && f.Tag != "None" && f.Tag != "Number" && f.Tag != "SignificantDigits" {
+		return ""
+	}
+	return unitText(field)
+}
+
+// fieldCaption is the caption of a figure whose label is empty: the field's label,
+// or its name where it states only a unit, or "" where it states neither.
+func fieldCaption(field *dataframe.SchemaEntry) string {
+	if field != nil && field.Label != nil && *field.Label != "" {
+		return *field.Label
+	}
+	if unitText(field) != "" {
+		return field.Name
+	}
+	return ""
 }

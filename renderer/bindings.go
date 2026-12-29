@@ -351,8 +351,8 @@ func displayString(v wire.Value) string {
 	return ""
 }
 
-// plainNumber mirrors the reference renderers' plain numeric form: integral
-// floats print without a decimal part.
+// plainNumber is the number text of a plain text slot: integral floats print
+// without a decimal part. A FIGURE has another number text, numberText.
 func plainNumber(f float64) string {
 	if !math.IsInf(f, 0) && !math.IsNaN(f) && f == math.Floor(f) && math.Abs(f) < 1e15 {
 		return strconv.FormatInt(int64(f), 10)
@@ -619,11 +619,16 @@ func formatProjectionDepth(binding wire.Obj, sources BindingSources, depth int) 
 	if !ok || !localeIndependentFormats[fmtObj.Tag] {
 		return nil, nil
 	}
-	source, err := resolveScalarNumberDepth(binding.Fields["source"], sources, depth+1)
+	source, err := resolveFigureDepth(binding.Fields["source"], sources, depth+1)
 	if err != nil {
 		return nil, err
 	}
-	value, ok := numericValue(source)
+	if source.decimal {
+		// A figure reads a decimal at its nearest float. This projection fills a
+		// TEXT slot, and a decimal source leaves that slot empty.
+		return nil, nil
+	}
+	value, ok := numericValue(source.value)
 	if !ok {
 		return nil, nil
 	}
@@ -641,7 +646,8 @@ func formatProjectionDepth(binding wire.Obj, sources BindingSources, depth int) 
 	return wire.Str(formatRelativeEnglish(unit, count)), nil
 }
 
-// formatNumber formats a resolved numeric value through a decoded CellFormat.
+// formatNumber formats a resolved numeric value through a decoded CellFormat, in
+// the figure's number text (number_text.go; the corpus's `formatting` family).
 //
 // Phase 2490 — a Number / Currency / Percent figure may carry a `locale`, which
 // routes it through the host's Binding.Format implementation of the matching
@@ -661,32 +667,26 @@ func formatNumber(format, value wire.Value) string {
 	}
 	fmtObj, ok := format.(wire.Obj)
 	if !ok {
-		return plainNumber(num)
+		return numberText(num)
 	}
 	switch fmtObj.Tag {
 	case "Number":
-		if decimals, ok := fmtObj.Fields["decimals"].(wire.Int); ok {
-			return strconv.FormatFloat(num, 'f', int(decimals), 64)
+		// With no declared places an integer is x.toFixed(0), which past 2^53 keeps
+		// the digits String(x) rounds away.
+		if _, stated := fmtObj.Fields["decimals"].(wire.Int); !stated && num != math.Trunc(num) {
+			return numberText(num)
 		}
-		return plainNumber(num)
+		return fixedText(num, intField(fmtObj, "decimals", 0))
 	case "Currency":
 		// Phase 2499 — a present `decimals` is the fixed digit count; absent, two.
-		places := 2
-		if decimals, ok := fmtObj.Fields["decimals"].(wire.Int); ok {
-			places = int(decimals)
-		}
-		return strValue(fmtObj.Fields["code"]) + " " + strconv.FormatFloat(num, 'f', places, 64)
+		return strValue(fmtObj.Fields["code"]) + " " + fixedText(num, intField(fmtObj, "decimals", 2))
 	case "Percent":
-		places := 1
-		if decimals, ok := fmtObj.Fields["decimals"].(wire.Int); ok {
-			places = int(decimals)
-		}
-		return strconv.FormatFloat(num*100, 'f', places, 64) + "%"
+		return fixedText(num*100, intField(fmtObj, "decimals", 1)) + "%"
 	case "SignificantDigits":
-		if digits, ok := fmtObj.Fields["digits"].(wire.Int); ok {
-			return strconv.FormatFloat(num, 'g', int(digits), 64)
+		if _, stated := fmtObj.Fields["digits"].(wire.Int); !stated {
+			return numberText(num)
 		}
-		return plainNumber(num)
+		return significantText(num, intField(fmtObj, "digits", 0))
 	case "Duration":
 		return formatDuration(strValue(fmtObj.Fields["unit"]), strValue(fmtObj.Fields["style"]), num)
 	case "RelativeTime":
@@ -703,8 +703,8 @@ func formatNumber(format, value wire.Value) string {
 		// binding rather than the format.
 		return ""
 	default:
-		// None / DateTime / Custom: the plain numeric form.
-		return plainNumber(num)
+		// None / DateTime / Custom: String(x).
+		return numberText(num)
 	}
 }
 
