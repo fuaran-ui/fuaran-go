@@ -275,6 +275,8 @@ func TestPatchStyleRoundTrip(t *testing.T) {
 		`{"$type":"UpdateAccessibility","accessibility":{},"target":"a"}`,
 		`{"$type":"UpdateTooltip","target":"a","tooltip":"Updated nightly."}`,
 		`{"$type":"UpdateTooltip","target":"a"}`,
+		`{"$type":"AppendText","delta":" world","target":"a"}`,
+		`{"$type":"AppendText","delta":"","target":"a"}`,
 	} {
 		op, err := DecodeOp(in)
 		if err != nil {

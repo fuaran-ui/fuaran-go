@@ -3,7 +3,7 @@
 package idl
 
 // SourceSHA256 is the SHA-256 of the idl.json bytes this file was generated from.
-const SourceSHA256 = "ed1379f1b976fccbdf60920b07aace83529c986d483cca7f977412102b2429d4"
+const SourceSHA256 = "090a083188fdd0b26414f13d30e1bf9d4df67b327029becd357929616425e751"
 
 // SourceVersion is the idl.json format version.
 const SourceVersion = 1
@@ -1317,6 +1317,10 @@ var (
 
 // The TreeOp rows.
 var (
+	OpAppendText = Op{Tag: "AppendText", Fields: []Field{
+		{Name: "delta", Optionality: Required, Type: Type{Kind: TStr}},
+		{Name: "target", Optionality: Required, Type: Type{Kind: TStr}},
+	}}
 	OpBatch = Op{Tag: "Batch", Fields: []Field{
 		{Name: "ops", Optionality: Required, Type: Type{Kind: TList, Elem: &Type{Kind: TOp}}},
 	}}
@@ -1400,4 +1404,4 @@ var Unions = []*Union{&UnionAction, &UnionBinding, &UnionBoxLayout, &UnionCallRe
 var Records = []*Record{&RecordAccessibility, &RecordAffordance, &RecordAffordanceAlias, &RecordButtonGroupItem, &RecordChartHandle, &RecordChartInterval, &RecordChartRegion, &RecordChartSeriesSpec, &RecordChartSort, &RecordColumnErased, &RecordCompareRule, &RecordContentHash, &RecordDateTimeRangePair, &RecordDefaultSort, &RecordDrawPoint, &RecordDrawStyle, &RecordDrawingAxisBinding, &RecordDrawingHandle, &RecordDrawingManipulation, &RecordDrawingScale, &RecordEffectClass, &RecordFieldRule, &RecordFilterSpec, &RecordFormField, &RecordGuestChannel, &RecordInvokeArg, &RecordKeyBinding, &RecordMapMarker, &RecordMarkdownCitation, &RecordMetricComparison, &RecordRangePair, &RecordSelectOption, &RecordSelectOptionGroup, &RecordSemanticStyle, &RecordSrcSetEntry, &RecordStateBehaviour, &RecordStaticRows, &RecordStyleDelta, &RecordSwitchCase, &RecordTabHeader, &RecordTableCitation, &RecordTrackEntry, &RecordTransformParam, &RecordTreeItem, &RecordViewBox}
 
 // Ops is every TreeOp row, in idl.json order.
-var Ops = []*Op{&OpBatch, &OpEditNode, &OpInsertChild, &OpMoveNode, &OpPatchStyle, &OpRemoveNode, &OpReorderChildren, &OpReplaceBinding, &OpReplaceRoot, &OpUpdateAccessibility, &OpUpdateProp, &OpUpdateState, &OpUpdateStyle, &OpUpdateTooltip}
+var Ops = []*Op{&OpAppendText, &OpBatch, &OpEditNode, &OpInsertChild, &OpMoveNode, &OpPatchStyle, &OpRemoveNode, &OpReorderChildren, &OpReplaceBinding, &OpReplaceRoot, &OpUpdateAccessibility, &OpUpdateProp, &OpUpdateState, &OpUpdateStyle, &OpUpdateTooltip}

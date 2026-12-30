@@ -309,6 +309,40 @@ func applyOne(op wire.Obj, root wire.Node) (wire.Node, *ApplyError) {
 		}
 		return tree, nil
 
+	case "AppendText":
+		// Phase 2537 — append a string delta to the literal text of a Text or
+		// Markdown node; any other kind or non-literal text source is KindMismatch.
+		target, targetOK := asStr(fields["target"])
+		delta, deltaOK := asStr(fields["delta"])
+		if !targetOK || !deltaOK {
+			return root, errBadShape
+		}
+		node, found := FindNode(root, target)
+		if !found {
+			return root, apErr(CodeNodeNotFound, fmt.Sprintf("Node '%s' not found in tree.", target))
+		}
+		if node.Kind.Tag != "Text" && node.Kind.Tag != "Markdown" {
+			return root, apErr(CodeKindMismatch, fmt.Sprintf(
+				"AppendText on node '%s' (%s): AppendText targets only Text and Markdown nodes.",
+				target, node.Kind.Tag))
+		}
+		existing, isLit := asStr(node.Kind.Fields["text"])
+		if !isLit {
+			return root, apErr(CodeKindMismatch, fmt.Sprintf(
+				"AppendText on node '%s' (%s): target node does not carry a Literal text source.",
+				target, node.Kind.Tag))
+		}
+		nextFields := make(map[string]wire.Value, len(node.Kind.Fields))
+		for k, v := range node.Kind.Fields {
+			nextFields[k] = v
+		}
+		nextFields["text"] = wire.Str(existing + delta)
+		newKind := wire.Obj{Tag: node.Kind.Tag, Fields: nextFields}
+		tree, _ := mapNode(target, func(n wire.Node) wire.Node {
+			return wire.Node{ID: n.ID, Kind: newKind, Extras: n.Extras}
+		}, root)
+		return tree, nil
+
 	case "InsertChild":
 		parentID, parentOK := asStr(fields["parentId"])
 		child, childOK := fields["child"].(wire.Node)

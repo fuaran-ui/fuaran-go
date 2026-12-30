@@ -381,6 +381,70 @@ func TestTraitOps(t *testing.T) {
 	}
 }
 
+func TestAppendText(t *testing.T) {
+	cases := []struct{ name, op, tree, want string }{
+		{"append to Text", `{"$type":"AppendText","delta":" world","target":"t"}`,
+			`{"id":"t","kind":{"$type":"Text","text":"Hello"}}`,
+			`{"id":"t","kind":{"$type":"Text","text":"Hello world"}}`},
+		{"empty delta on Text", `{"$type":"AppendText","delta":"","target":"t"}`,
+			`{"id":"t","kind":{"$type":"Text","text":"Hello"}}`,
+			`{"id":"t","kind":{"$type":"Text","text":"Hello"}}`},
+		{"append to Markdown", `{"$type":"AppendText","delta":" **bold**","target":"m"}`,
+			`{"id":"m","kind":{"$type":"Markdown","text":"Answer"}}`,
+			`{"id":"m","kind":{"$type":"Markdown","text":"Answer **bold**"}}`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			op, err := wire.DecodeOp(c.op)
+			if err != nil {
+				t.Fatalf("DecodeOp: %v", err)
+			}
+			node, err := wire.DecodeNode(c.tree)
+			if err != nil {
+				t.Fatalf("DecodeNode: %v", err)
+			}
+			next, err := Apply(op, node)
+			if err != nil {
+				t.Fatalf("Apply: %v", err)
+			}
+			got, err := wire.EncodeNode(next)
+			if err != nil {
+				t.Fatalf("EncodeNode: %v", err)
+			}
+			if got != c.want {
+				t.Errorf("got %s\nwant %s", got, c.want)
+			}
+		})
+	}
+
+	op, err := wire.DecodeOp(`{"$type":"AppendText","delta":"x","target":"n"}`)
+	if err != nil {
+		t.Fatalf("DecodeOp: %v", err)
+	}
+	for _, raw := range []string{
+		`{"id":"n","kind":{"$type":"Heading","level":2,"text":"Title"}}`,
+		`{"id":"n","kind":{"$type":"Text","text":{"$type":"I18n","args":{},"key":"k"}}}`,
+		`{"id":"n","kind":{"$type":"Markdown","text":{"$type":"Bound","binding":{"$type":"State","key":"s"}}}}`,
+	} {
+		node, err := wire.DecodeNode(raw)
+		if err != nil {
+			t.Fatalf("DecodeNode: %v", err)
+		}
+		var refused *ApplyError
+		if _, applyErr := Apply(op, node); !errors.As(applyErr, &refused) || refused.Code != CodeKindMismatch {
+			t.Errorf("%s: want KindMismatch, got %v", raw, applyErr)
+		}
+	}
+	missing, err := wire.DecodeNode(`{"id":"other","kind":{"$type":"Text","text":"Hi"}}`)
+	if err != nil {
+		t.Fatalf("DecodeNode: %v", err)
+	}
+	var refused *ApplyError
+	if _, applyErr := Apply(op, missing); !errors.As(applyErr, &refused) || refused.Code != CodeNodeNotFound {
+		t.Errorf("missing target: want NodeNotFound, got %v", applyErr)
+	}
+}
+
 // The row Phase 2535 left out: UpdateProp reaches a Fact's reference and icon.
 func TestFactProps(t *testing.T) {
 	fact := func(slot string) string {

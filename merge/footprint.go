@@ -295,7 +295,7 @@ func FootprintOf(op wire.Obj) Footprint {
 		return Footprint{Reads: reads, StructureWrites: idSet(parent)}
 	case "EditNode", "UpdateState":
 		return vertical(opStr(op, "target"), ops.InsertedNodes(op))
-	case "UpdateProp", "ReplaceBinding", "UpdateStyle", "PatchStyle", "UpdateAccessibility", "UpdateTooltip":
+	case "UpdateProp", "ReplaceBinding", "UpdateStyle", "PatchStyle", "UpdateAccessibility", "UpdateTooltip", "AppendText":
 		return vertical(opStr(op, "target"), nil)
 	case "ReplaceRoot":
 		node, _ := op.Fields["node"].(wire.Node)
@@ -484,7 +484,7 @@ func resolvedAt(state wire.Node, after *wire.Node, op wire.Obj) Footprint {
 			}})
 			return slotted([]string{"kind", childListSlot}, nil, id, unionIDs(idsOf(old), idsOf(ops.InsertedNodes(op))))
 		})
-	case "UpdateProp", "ReplaceBinding":
+	case "UpdateProp", "ReplaceBinding", "AppendText":
 		return verticalAt(func(node wire.Node) Footprint {
 			return guarded([]string{"kind"}, nil, id, heldChange(id, node))
 		})
