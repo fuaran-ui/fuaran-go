@@ -616,3 +616,33 @@ func TestBoundGridRowVaryingActionCells(t *testing.T) {
 		t.Errorf("got %d empty hidden-button <td> cells, want 3:\n%s", emptyCells, html)
 	}
 }
+
+func TestDisabledFilterChipAndFormField(t *testing.T) {
+	filtersNode := mustDecode(t, `{"id":"filters-disabled-chip","kind":{"$type":"Filters","items":[`+
+		`{"disabled":{"$type":"Static","value":true},"kind":{"$type":"Toggle","value":{"$type":"Static","value":false}},"label":{"$type":"Literal","text":"Locked toggle"},"name":"locked"},`+
+		`{"kind":{"$type":"Toggle","value":{"$type":"Static","value":true}},"label":{"$type":"Literal","text":"Active toggle"},"name":"active"}`+
+		`]}}`)
+	filtersHTML := renderHTML(t, filtersNode, BindingSources{})
+	for _, want := range []string{
+		`fuaran-filter-disabled`,
+		`disabled=""`,
+	} {
+		if !strings.Contains(filtersHTML, want) {
+			t.Errorf("disabled filter chip HTML missing %q:\n%s", want, filtersHTML)
+		}
+	}
+
+	formNode := mustDecode(t, `{"id":"form-disabled-field","kind":{"$type":"Form","fields":[`+
+		`{"disabled":{"$type":"Static","value":true},"id":"lockedEmail","kind":{"$type":"Text","inputType":"Email","value":{"$type":"Static","value":"locked@example.com"}},"label":{"$type":"Literal","text":"Email"},"required":true},`+
+		`{"id":"notes","kind":{"$type":"Text","inputType":"Plain","value":{"$type":"Static","value":"Editable"}},"label":{"$type":"Literal","text":"Notes"},"required":false}`+
+		`],"onSubmit":{"$type":"Chain","ops":[]},"submitLabel":"Save"}}`)
+	formHTML := renderHTML(t, formNode, BindingSources{})
+	for _, want := range []string{
+		`fuaran-field-disabled`,
+		`disabled=""`,
+	} {
+		if !strings.Contains(formHTML, want) {
+			t.Errorf("disabled form field HTML missing %q:\n%s", want, formHTML)
+		}
+	}
+}

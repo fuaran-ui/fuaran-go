@@ -206,13 +206,16 @@ func (r *renderer) chosen(kind wire.Obj, fieldID string) string {
 // choiceField is a native `<select>`. Its first option, `—`, holds no value: it makes
 // "no choice" something a reader can pick again, and it is the selected one while
 // nothing is chosen. A chosen value that no option offers selects none of them.
-func (r *renderer) choiceField(field wire.Obj, fieldID string, kind wire.Obj) string {
+func (r *renderer) choiceField(field wire.Obj, fieldID string, kind wire.Obj, isDisabled bool) string {
 	attrs := []attr{
 		{"class", "fuaran-form-select"},
 		{"id", fieldID},
 		{"data-fuaran-field", fieldID},
 	}
 	attrs = append(attrs, requiredAttr(field)...)
+	if isDisabled {
+		attrs = append(attrs, attr{"disabled", ""})
+	}
 	current := r.chosen(kind, fieldID)
 	opts, _ := r.options(kind.Fields["options"])
 	return element("select", attrs, selectOption{"", "—"}.element(current == "")+optionElements(opts, current))
@@ -223,7 +226,7 @@ func (r *renderer) choiceField(field wire.Obj, fieldID string, kind wire.Obj) st
 // nothing offered is chosen. Vertical is a fieldset of native radios, which a reader
 // can change with no script. The reference puts `required` on neither, so the label's
 // asterisk is what says it here too.
-func (r *renderer) segmentedChoiceField(fieldID string, kind wire.Obj) string {
+func (r *renderer) segmentedChoiceField(fieldID string, kind wire.Obj, isDisabled bool) string {
 	opts, _ := r.options(kind.Fields["options"])
 	current := r.chosen(kind, fieldID)
 	optionID := func(i int) string { return fieldID + "-opt-" + strconv.Itoa(i) }
@@ -236,14 +239,21 @@ func (r *renderer) segmentedChoiceField(fieldID string, kind wire.Obj) string {
 			if current != "" && o.value == current {
 				attrs = append(attrs, attr{"checked", ""})
 			}
+			if isDisabled {
+				attrs = append(attrs, attr{"disabled", ""})
+			}
 			items.WriteString(element("div", []attr{{"class", "fuaran-segmented-row"}},
 				voidElement("input", attrs)+textElement("label", []attr{{"for", optionID(i)}}, o.label)))
 		}
-		return element("fieldset", []attr{
+		fsAttrs := []attr{
 			{"class", "fuaran-segmented-vertical"},
 			{"aria-orientation", "vertical"},
 			{"data-fuaran-field", fieldID},
-		}, items.String())
+		}
+		if isDisabled {
+			fsAttrs = append(fsAttrs, attr{"aria-disabled", "true"})
+		}
+		return element("fieldset", fsAttrs, items.String())
 	}
 
 	active := -1
@@ -258,22 +268,30 @@ func (r *renderer) segmentedChoiceField(fieldID string, kind wire.Obj) string {
 		if i == max(active, 0) {
 			tabIndex = "0"
 		}
-		items.WriteString(textElement("button", []attr{
+		btnAttrs := []attr{
 			{"class", "fuaran-segmented-option"},
 			{"type", "button"},
 			{"id", optionID(i)},
 			{"aria-checked", checked},
 			{"role", "radio"},
 			{"tabIndex", tabIndex},
-		}, o.label))
+		}
+		if isDisabled {
+			btnAttrs = append(btnAttrs, attr{"disabled", ""})
+		}
+		items.WriteString(textElement("button", btnAttrs, o.label))
 	}
-	return element("div", []attr{
+	divAttrs := []attr{
 		{"class", "fuaran-segmented-horizontal"},
 		{"id", fieldID},
 		{"role", "radiogroup"},
 		{"aria-orientation", "horizontal"},
 		{"data-fuaran-field", fieldID},
-	}, items.String())
+	}
+	if isDisabled {
+		divAttrs = append(divAttrs, attr{"aria-disabled", "true"})
+	}
+	return element("div", divAttrs, items.String())
 }
 
 // colorField — a native `<input type="color">` IS the control, so there is no
@@ -284,7 +302,7 @@ func (r *renderer) segmentedChoiceField(fieldID string, kind wire.Obj) string {
 // being passed through, matching the reference: a native colour input
 // substitutes its own default silently, so handing it a bad literal would show
 // a colour the document did not choose while looking as though it had.
-func (r *renderer) colorField(field wire.Obj, fieldID string, kind wire.Obj) string {
+func (r *renderer) colorField(field wire.Obj, fieldID string, kind wire.Obj, isDisabled bool) string {
 	value := hexColorUnset
 	if v, ok := r.resolve(fieldValueBinding(kind, fieldID)).(wire.Str); ok && isHexColor(string(v)) {
 		value = string(v)
@@ -297,6 +315,9 @@ func (r *renderer) colorField(field wire.Obj, fieldID string, kind wire.Obj) str
 	}
 	attrs = append(attrs, requiredAttr(field)...)
 	attrs = append(attrs, attr{"value", value})
+	if isDisabled {
+		attrs = append(attrs, attr{"disabled", ""})
+	}
 	return voidElement("input", attrs)
 }
 
@@ -319,7 +340,7 @@ func (r *renderer) colorField(field wire.Obj, fieldID string, kind wire.Obj) str
 // as `data-fuaran-tokens-constrained` so a reader can see it was not silently
 // dropped; nothing in this host reads that attribute. Enforcement is the
 // server-side re-check §22 requires of any host that accepts submissions.
-func (r *renderer) tokensField(field wire.Obj, fieldID string, kind wire.Obj) string {
+func (r *renderer) tokensField(field wire.Obj, fieldID string, kind wire.Obj, isDisabled bool) string {
 	listID := fieldID + "-suggestions"
 
 	var tokens []string
@@ -364,12 +385,19 @@ func (r *renderer) tokensField(field wire.Obj, fieldID string, kind wire.Obj) st
 	)
 	inputAttrs = append(inputAttrs, requiredAttr(field)...)
 	inputAttrs = append(inputAttrs, attr{"value", strings.Join(tokens, tokensSeparator)})
+	if isDisabled {
+		inputAttrs = append(inputAttrs, attr{"disabled", ""})
+	}
 
 	inner := voidElement("input", inputAttrs)
 	if hasSuggestions {
 		inner += element("datalist", []attr{{"id", listID}}, optionElements(suggestions, ""))
 	}
-	return element("span", []attr{{"class", "fuaran-tokens"}}, inner)
+	wrapperAttrs := []attr{{"class", "fuaran-tokens"}}
+	if isDisabled {
+		wrapperAttrs = append(wrapperAttrs, attr{"aria-disabled", "true"})
+	}
+	return element("span", wrapperAttrs, inner)
 }
 
 // ratingField — THE SSR FLOOR FOR A RATING, and it is deliberately not one
@@ -392,7 +420,7 @@ func (r *renderer) tokensField(field wire.Obj, fieldID string, kind wire.Obj) st
 // overwrite) checks no radio here. The floor shows the positions a reader can
 // choose, not the average; the exact figure rides as `data-fuaran-rating-value`
 // so it is visibly not dropped. Hydration restores the fraction.
-func (r *renderer) ratingField(field wire.Obj, fieldID string, kind wire.Obj) string {
+func (r *renderer) ratingField(field wire.Obj, fieldID string, kind wire.Obj, isDisabled bool) string {
 	// `max` is REQUIRED by the IDL, so a document reaching here has one; the
 	// fallback is for a tree built by something other than the decoder.
 	max := 5
@@ -424,13 +452,17 @@ func (r *renderer) ratingField(field wire.Obj, fieldID string, kind wire.Obj) st
 
 	_, hasHandler := kind.Fields["onChange"]
 	if !hasHandler && !isWriteBackTarget(binding) {
-		return element("span", []attr{
+		staticAttrs := []attr{
 			{"class", "fuaran-form-field-control fuaran-rating fuaran-rating-static"},
 			{"role", "img"},
 			{"aria-label", ratingValueText(max, shown)},
 			{"id", fieldID},
 			{"data-fuaran-field", fieldID},
-		}, stars.String())
+		}
+		if isDisabled {
+			staticAttrs = append(staticAttrs, attr{"aria-disabled", "true"})
+		}
+		return element("span", staticAttrs, stars.String())
 	}
 
 	positions := int(math.Round(float64(max) / ratingStep(allowHalf)))
@@ -445,17 +477,24 @@ func (r *renderer) ratingField(field wire.Obj, fieldID string, kind wire.Obj) st
 		if math.Abs(target-shown) < 1e-9 {
 			radioAttrs = append(radioAttrs, attr{"checked", ""})
 		}
+		if isDisabled {
+			radioAttrs = append(radioAttrs, attr{"disabled", ""})
+		}
 		caption := textElement("span", []attr{{"class", "fuaran-rating-choice-label"}}, ratingValueText(max, target))
 		choices.WriteString(element("label", []attr{{"class", "fuaran-rating-choice"}},
 			voidElement("input", radioAttrs)+caption))
 	}
 
-	return element("span", []attr{
+	choicesAttrs := []attr{
 		{"class", "fuaran-form-field-control fuaran-rating fuaran-rating-choices"},
 		{"id", fieldID},
 		{"data-fuaran-field", fieldID},
 		{"data-fuaran-rating-value", ratingValueText(max, shown)},
-	}, stars.String()+choices.String())
+	}
+	if isDisabled {
+		choicesAttrs = append(choicesAttrs, attr{"aria-disabled", "true"})
+	}
+	return element("span", choicesAttrs, stars.String()+choices.String())
 }
 
 func boxKeyBindingAttrs(raw wire.Value) []attr {
@@ -502,7 +541,7 @@ func formatSliderNumber(v float64) string {
 	return strconv.FormatFloat(v, 'f', -1, 64)
 }
 
-func (r *renderer) sliderField(_ wire.Obj, fieldID string, kind wire.Obj) string {
+func (r *renderer) sliderField(_ wire.Obj, fieldID string, kind wire.Obj, isDisabled bool) string {
 	minVal := 0.0
 	if f, ok := sliderFloat(kind.Fields["min"]); ok {
 		minVal = f
@@ -554,6 +593,9 @@ func (r *renderer) sliderField(_ wire.Obj, fieldID string, kind wire.Obj) string
 			attr{"aria-valuetext", valStr + " " + u},
 			attr{"data-fuaran-slider-unit", u},
 		)
+	}
+	if isDisabled {
+		attrs = append(attrs, attr{"disabled", ""})
 	}
 	return voidElement("input", attrs)
 }

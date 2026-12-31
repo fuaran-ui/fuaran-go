@@ -3,7 +3,7 @@
 package idl
 
 // SourceSHA256 is the SHA-256 of the idl.json bytes this file was generated from.
-const SourceSHA256 = "2fb60fea0ac09330301dc3541a3a3fd6dc5713af7111305b95ec0db3055136ba"
+const SourceSHA256 = "30e0c05349b53915b23611fe8a40fe09ff3399a96f397aee220d522da9b717e4"
 
 // SourceVersion is the idl.json format version.
 const SourceVersion = 1
@@ -1215,6 +1215,7 @@ var (
 		{Name: "kind", Optionality: Required, Type: Type{Kind: TUnion, Name: "FormFieldKind"}},
 		{Name: "label", Optionality: Required, Type: Type{Kind: TUnion, Name: "TextSource"}},
 		{Name: "name", Optionality: Required, Type: Type{Kind: TStr}},
+		{Name: "disabled", Optionality: Optional, Type: Type{Kind: TUnion, Name: "Binding", Args: []Type{{Kind: TBool}}}},
 	}}
 	RecordFormField = Record{Name: "FormField", Fields: []Field{
 		{Name: "id", Optionality: Required, Type: Type{Kind: TStr}},
@@ -1224,6 +1225,7 @@ var (
 		{Name: "help", Optionality: Optional, Type: Type{Kind: TUnion, Name: "TextSource"}},
 		{Name: "rule", Optionality: Optional, Type: Type{Kind: TRecord, Name: "FieldRule"}},
 		{Name: "affordance", Optionality: Optional, Type: Type{Kind: TRecord, Name: "Affordance"}},
+		{Name: "disabled", Optionality: Optional, Type: Type{Kind: TUnion, Name: "Binding", Args: []Type{{Kind: TBool}}}},
 	}}
 	RecordGuestChannel = Record{Name: "GuestChannel", Fields: []Field{
 		{Name: "direction", Optionality: Required, Type: Type{Kind: TEnum, Name: "ChannelDirection"}},

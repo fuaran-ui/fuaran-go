@@ -3777,6 +3777,7 @@ func decodeFormField(w *walkState, raw any, path string) Value {
 	s.field("required", decodeBool)
 	s.field("help", decodeTextSource)
 	s.field("rule", decodeFieldRule)
+	s.field("disabled", decodeBindingBool)
 	return s.build("")
 }
 
@@ -3798,6 +3799,7 @@ func decodeFilterItem(w *walkState, raw any, path string) Value {
 		s.set("kind", decodeFormFieldKind(w, raw, path+".kind", controlAutoBind{filterChip: true, name: string(name)}))
 	}
 	s.field("label", decodeTextSource)
+	s.field("disabled", decodeBindingBool)
 	return s.build("")
 }
 

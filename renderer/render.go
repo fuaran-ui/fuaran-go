@@ -656,7 +656,7 @@ func (r *renderer) renderKindInto(sb *strings.Builder, node wire.Node, semanticA
 		sb.WriteString(r.form(fields))
 		return
 	case "Filters":
-		sb.WriteString(`<div class="fuaran-filters"></div>`)
+		sb.WriteString(r.filters(fields))
 		return
 	case "FileUpload":
 		sb.WriteString(r.fileUpload(fields))
@@ -2392,39 +2392,68 @@ func (r *renderer) form(fields map[string]wire.Value) string {
 	return element("form", []attr{{"class", "fuaran-form"}}, fieldHTML.String()+submit)
 }
 
-func (r *renderer) formField(field wire.Obj) string {
-	fieldID := strValue(field.Fields["id"])
-	// Phase 2391 — the reference host's ruled field shape (its 0.98.0 R4):
-	// `div.fuaran-form-field > label.fuaran-form-label[for] + control[id,
-	// data-fuaran-field] + help`, the label reading "Label *" when required.
-	labelText := r.text(field.Fields["label"])
-	if isRequired(field) {
-		labelText += " *"
+func (r *renderer) isDisabledBinding(v wire.Value) bool {
+	if v == nil {
+		return false
 	}
-	label := textElement("label", []attr{{"class", "fuaran-form-label"}, {"for", fieldID}}, labelText)
+	b, ok := r.resolve(v).(wire.Bool)
+	return ok && bool(b)
+}
+
+func (r *renderer) filters(fields map[string]wire.Value) string {
+	items, _ := fields["items"].(wire.Arr)
+	if len(items) == 0 {
+		return `<div class="fuaran-filters"></div>`
+	}
+	var sb strings.Builder
+	for _, raw := range items {
+		item, ok := raw.(wire.Obj)
+		if !ok {
+			continue
+		}
+		name := strValue(item.Fields["name"])
+		labelText := r.text(item.Fields["label"])
+		isDisabled := r.isDisabledBinding(item.Fields["disabled"])
+		chipClass := "fuaran-filter"
+		if isDisabled {
+			chipClass = "fuaran-filter fuaran-filter-disabled"
+		}
+		fieldObj := wire.Obj{
+			Fields: map[string]wire.Value{
+				"id":       wire.Str("filter-" + name),
+				"label":    item.Fields["label"],
+				"kind":     item.Fields["kind"],
+				"disabled": item.Fields["disabled"],
+			},
+		}
+		control := r.renderFieldControl(fieldObj, "filter-"+name, isDisabled)
+		sb.WriteString(element("label", []attr{{"class", chipClass}},
+			textElement("span", []attr{{"class", "fuaran-filter-label"}}, labelText)+control))
+	}
+	return element("div", []attr{{"class", "fuaran-filters"}}, sb.String())
+}
+
+func (r *renderer) renderFieldControl(field wire.Obj, fieldID string, isDisabled bool) string {
 	kind, _ := field.Fields["kind"].(wire.Obj)
-	var control string
-	// A kind with a case here draws its real control (renderer/form_controls.go).
-	// Every other kind still floors on the untyped input, which is further work.
 	switch kind.Tag {
 	case "Combobox":
-		control = r.combobox(field, fieldID, kind)
+		return r.combobox(field, fieldID, kind, isDisabled)
 	case "Choice":
-		control = r.choiceField(field, fieldID, kind)
+		return r.choiceField(field, fieldID, kind, isDisabled)
 	case "SegmentedChoice":
-		control = r.segmentedChoiceField(fieldID, kind)
+		return r.segmentedChoiceField(fieldID, kind, isDisabled)
 	case "Rating":
-		control = r.ratingField(field, fieldID, kind)
+		return r.ratingField(field, fieldID, kind, isDisabled)
 	case "Color":
-		control = r.colorField(field, fieldID, kind)
+		return r.colorField(field, fieldID, kind, isDisabled)
 	case "Tokens":
-		control = r.tokensField(field, fieldID, kind)
+		return r.tokensField(field, fieldID, kind, isDisabled)
 	// Phase 2755 — the curve input's floor: the drawing and the table of knots.
 	case "Curve":
-		control = r.curveField(fieldID, r.text(field.Fields["label"]),
-			[]attr{{"id", fieldID}, {"data-fuaran-field", fieldID}}, kind, fieldValueBinding(kind, fieldID))
+		return r.curveField(fieldID, r.text(field.Fields["label"]),
+			[]attr{{"id", fieldID}, {"data-fuaran-field", fieldID}}, kind, fieldValueBinding(kind, fieldID), isDisabled)
 	case "Slider":
-		control = r.sliderField(field, fieldID, kind)
+		return r.sliderField(field, fieldID, kind, isDisabled)
 	default:
 		inputAttrs := []attr{
 			{"class", "fuaran-form-field-control"}, {"id", fieldID}, {"data-fuaran-field", fieldID},
@@ -2440,13 +2469,34 @@ func (r *renderer) formField(field wire.Obj) string {
 				}
 			}
 		}
-		control = voidElement("input", inputAttrs)
+		if isDisabled {
+			inputAttrs = append(inputAttrs, attr{"disabled", ""})
+		}
+		return voidElement("input", inputAttrs)
 	}
+}
+
+func (r *renderer) formField(field wire.Obj) string {
+	fieldID := strValue(field.Fields["id"])
+	isDisabled := r.isDisabledBinding(field.Fields["disabled"])
+	// Phase 2391 — the reference host's ruled field shape (its 0.98.0 R4):
+	// `div.fuaran-form-field > label.fuaran-form-label[for] + control[id,
+	// data-fuaran-field] + help`, the label reading "Label *" when required.
+	labelText := r.text(field.Fields["label"])
+	if isRequired(field) {
+		labelText += " *"
+	}
+	label := textElement("label", []attr{{"class", "fuaran-form-label"}, {"for", fieldID}}, labelText)
+	control := r.renderFieldControl(field, fieldID, isDisabled)
 	help := ""
 	if h, ok := field.Fields["help"]; ok && h != nil {
 		help = textElement("div", []attr{{"class", "fuaran-form-help"}}, r.text(h))
 	}
-	return element("div", []attr{{"class", "fuaran-form-field"}}, label+control+help)
+	fieldClass := "fuaran-form-field"
+	if isDisabled {
+		fieldClass = "fuaran-form-field fuaran-field-disabled"
+	}
+	return element("div", []attr{{"class", fieldClass}}, label+control+help)
 }
 
 // combobox is THE SSR FLOOR for §3.6.9, and the whole point of it is that it is
@@ -2470,7 +2520,7 @@ func (r *renderer) formField(field wire.Obj) string {
 // attribute. Enforcement is the server-side re-check §22 requires of any host
 // that accepts submissions, which is where a constraint a client can type past
 // belongs anyway.
-func (r *renderer) combobox(field wire.Obj, fieldID string, kind wire.Obj) string {
+func (r *renderer) combobox(field wire.Obj, fieldID string, kind wire.Obj, isDisabled bool) string {
 	listID := fieldID + "-options"
 	constrained := "true"
 	if v, ok := kind.Fields["allowFreeText"].(wire.Bool); ok && bool(v) {
@@ -2493,8 +2543,14 @@ func (r *renderer) combobox(field wire.Obj, fieldID string, kind wire.Obj) strin
 	}
 	inputAttrs = append(inputAttrs, requiredAttr(field)...)
 	inputAttrs = append(inputAttrs, attr{"value", value})
-
-	return element("span", []attr{{"class", "fuaran-combobox"}},
+	if isDisabled {
+		inputAttrs = append(inputAttrs, attr{"disabled", ""})
+	}
+	wrapperAttrs := []attr{{"class", "fuaran-combobox"}}
+	if isDisabled {
+		wrapperAttrs = append(wrapperAttrs, attr{"aria-disabled", "true"})
+	}
+	return element("span", wrapperAttrs,
 		voidElement("input", inputAttrs)+
 			element("datalist", []attr{{"id", listID}}, r.renderOptions(kind.Fields["options"], nil)))
 }

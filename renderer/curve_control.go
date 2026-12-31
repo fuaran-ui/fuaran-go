@@ -126,7 +126,7 @@ func curveKnotLabel(label string, k, n int) string {
 // curveField renders a form field or filter chip's Curve control. A value that
 // breaks the knot rule is drawn as the seeded straight line across the scales,
 // never as given.
-func (r *renderer) curveField(name, label string, lead []attr, kind wire.Obj, value wire.Value) string {
+func (r *renderer) curveField(name, label string, lead []attr, kind wire.Obj, value wire.Value, isDisabled bool) string {
 	xs, okx := curveScaleOf(kind.Fields["x"])
 	ys, oky := curveScaleOf(kind.Fields["y"])
 	if !okx || !oky {
@@ -161,7 +161,7 @@ func (r *renderer) curveField(name, label string, lead []attr, kind wire.Obj, va
 	}, "")+element("path", []attr{{"class", "fuaran-curve-line"}, {"d", curvePath(method, xs, ys, knots)}}, "")+dots.String())
 
 	cell := func(k int, axis string, v float64, s curveScale) string {
-		return element("td", nil, voidElement("input", []attr{
+		cellAttrs := []attr{
 			{"class", "fuaran-form-input fuaran-curve-figure"},
 			{"type", "number"},
 			{"name", name + "[" + strconv.Itoa(k) + "][" + axis + "]"},
@@ -172,7 +172,11 @@ func (r *renderer) curveField(name, label string, lead []attr, kind wire.Obj, va
 			{"data-fuaran-curve-knot", strconv.Itoa(k)},
 			{"data-fuaran-curve-axis", axis},
 			{"value", curveFigure(v)},
-		}))
+		}
+		if isDisabled {
+			cellAttrs = append(cellAttrs, attr{"disabled", ""})
+		}
+		return element("td", nil, voidElement("input", cellAttrs))
 	}
 	var rows strings.Builder
 	for k, kn := range knots {
@@ -183,6 +187,10 @@ func (r *renderer) curveField(name, label string, lead []attr, kind wire.Obj, va
 			textElement("th", []attr{{"scope", "col"}}, "x")+textElement("th", []attr{{"scope", "col"}}, "y")))+
 			element("tbody", nil, rows.String()))
 
-	return element("span", append([]attr{{"class", "fuaran-curve"}}, lead...),
+	wrapperAttrs := append([]attr{{"class", "fuaran-curve"}}, lead...)
+	if isDisabled {
+		wrapperAttrs = append(wrapperAttrs, attr{"aria-disabled", "true"})
+	}
+	return element("span", wrapperAttrs,
 		element("span", []attr{{"class", "fuaran-curve-drawing"}}, svg)+table)
 }
