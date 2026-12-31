@@ -1320,8 +1320,11 @@ func checkChartHandles(nodeID string, kind wire.Obj, path string, findings *[]Fi
 func checkChartMarks(nodeID string, kind wire.Obj, path string, findings *[]Finding) {
 	chart := aChart(kind.Fields)
 	phase := 3130
-	if chart.kind() == "Choropleth" {
+	switch chart.kind() {
+	case "Choropleth":
 		phase = 3131
+	case "Fan", "NestedFunnel", "Dumbbell", "Waterfall", "Slope", "CorrespondenceMap":
+		phase = 2656
 	}
 	refuse := func(member, problem string) {
 		*findings = append(*findings, Finding{
@@ -1341,6 +1344,9 @@ func checkChartMarks(nodeID string, kind wire.Obj, path string, findings *[]Find
 	member, problem := "yFields", chart.markFieldProblem()
 	if problem == "" {
 		member, problem = "regions", chart.regionProblem()
+	}
+	if problem == "" {
+		member, problem = chart.promotedSpecProblem()
 	}
 	if problem != "" {
 		if !stated {

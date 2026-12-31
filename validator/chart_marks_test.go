@@ -109,7 +109,13 @@ func TestFUARAN217SaysNoneOfTheFiveHasAnythingToMove(t *testing.T) {
 	handle := `,"handles":[` + moving("T", lineAt("5", "0", "10"), "t", "") + "]"
 	for kind, members := range map[string]string{
 		"box plot": boxOf, "range bar": spanOf, "treemap": tileOf, "flow diagram": flowOf,
-		"map": mapOver(regionOf("A", square)),
+		"map":                mapOver(regionOf("A", square)),
+		"fan":                `"kind":"Fan","xField":"seg","yFields":["a"],"series2":"b"`,
+		"funnel":             `"kind":"NestedFunnel","xField":"s","yFields":["v"],"stages":["A","B"]`,
+		"dumbbell":           `"kind":"Dumbbell","xField":"item","yFields":["a"],"series2":"b"`,
+		"waterfall":          `"kind":"Waterfall","xField":"step","yFields":["v"]`,
+		"slope chart":        `"kind":"Slope","xField":"item","yFields":["p1"],"series2":"p2"`,
+		"correspondence map": `"kind":"CorrespondenceMap","xField":"d1","yFields":["d2"],"rowField":"r","columnField":"c"`,
 	} {
 		found := messagesOf(t, chartOver(members+handle, ""), "FUARAN217")
 		if len(found) != 1 || !strings.Contains(found[0], "nothing to move on a "+kind) {
@@ -121,8 +127,10 @@ func TestFUARAN217SaysNoneOfTheFiveHasAnythingToMove(t *testing.T) {
 // Every chart the corpus holds a drawing of: what this validator refuses is what the
 // drawing says it was refused for, and it refuses no chart that is drawn.
 func TestFUARAN218AgreesWithEveryDrawing(t *testing.T) {
-	inputs, _ := filepath.Glob(filepath.Join(corpusroot.ForTest(t), "chart-lowering", "marks", "*.input.json"))
-	if len(inputs) < 86 {
+	marksInputs, _ := filepath.Glob(filepath.Join(corpusroot.ForTest(t), "chart-lowering", "marks", "*.input.json"))
+	promotedInputs, _ := filepath.Glob(filepath.Join(corpusroot.ForTest(t), "chart-lowering", "promoted", "*.input.json"))
+	inputs := append(marksInputs, promotedInputs...)
+	if len(inputs) < 110 {
 		t.Fatalf("%d cases", len(inputs))
 	}
 	refused := 0
@@ -166,7 +174,7 @@ func TestFUARAN218AgreesWithEveryDrawing(t *testing.T) {
 			t.Errorf("%s: %q is not what its drawing says", filepath.Base(path), words)
 		}
 	}
-	if refused < 8 {
+	if refused < 12 {
 		t.Errorf("%d refused", refused)
 	}
 }

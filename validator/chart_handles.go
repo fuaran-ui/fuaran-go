@@ -56,7 +56,9 @@ func (c aChart) isLog(right bool) bool {
 
 func (c aChart) hasTimeAxis() bool {
 	switch c.kind() {
-	case "Pie", "Donut", "Histogram", "Heatmap":
+	case "Pie", "Donut", "Histogram", "Heatmap",
+		"BoxPlot", "RangeBar", "Treemap", "Sankey", "Choropleth",
+		"Fan", "NestedFunnel", "Dumbbell", "Waterfall", "Slope", "CorrespondenceMap":
 		return false
 	case "Bar":
 		return c.onTime() && textAt(c, "orientation") != "Horizontal"
@@ -114,7 +116,7 @@ func chartHandleProblem(c aChart, handles wire.Arr, index int) string {
 	moves, _ := handle.Fields["moves"].(wire.Obj)
 	earlier := handles[:index]
 	switch c.kind() {
-	case "Pie", "Donut", "Heatmap", "Treemap":
+	case "Pie", "Donut", "Heatmap", "Treemap", "Fan", "Dumbbell", "Waterfall":
 		return "has nothing to move on a " + strings.ToLower(c.kind())
 	case "BoxPlot":
 		return "has nothing to move on a box plot"
@@ -124,6 +126,12 @@ func chartHandleProblem(c aChart, handles wire.Arr, index int) string {
 		return "has nothing to move on a flow diagram"
 	case "Choropleth":
 		return "has nothing to move on a map"
+	case "NestedFunnel":
+		return "has nothing to move on a funnel"
+	case "Slope":
+		return "has nothing to move on a slope chart"
+	case "CorrespondenceMap":
+		return "has nothing to move on a correspondence map"
 	}
 	if _, faceted := optPresentField(c, "facetField"); faceted {
 		return "cannot move on a faceted chart, which has an axis in every panel"

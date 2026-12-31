@@ -28,6 +28,16 @@ var markColumns = map[string]struct {
 	"Sankey": {2, "a flow has an end and a size, so name the columns of its target and its value, " +
 		"in that order"},
 	"Choropleth": {1, "a region has one fill, so name the one column that holds its value"},
+	"Fan": {1, "a fan compares two series across its vertical, so name the clockwise column in yFields " +
+		"and the mirrored column in series2"},
+	"NestedFunnel": {1, "a funnel measures one primary stage series in yFields " +
+		"(and an optional reference outline in series2)"},
+	"Dumbbell": {1, "a dumbbell joins two series per category, so name the primary column in yFields " +
+		"and the paired column in series2"},
+	"Waterfall": {1, "a waterfall decomposes one value column step by step, so name that one column in yFields"},
+	"Slope": {1, "a slope chart joins two periods per entity, so name the first period in yFields " +
+		"and the second in series2"},
+	"CorrespondenceMap": {1, "a correspondence map plots Dimension 1 from xField and Dimension 2 from one column in yFields"},
 }
 
 // endsOn is the calendar a range bar's two ends stand on, "Temporal" or "Instant",
@@ -132,6 +142,317 @@ func (c aChart) markRowsProblem(rows []markRow) string {
 		return c.flowsProblem(rows)
 	case "Choropleth":
 		return c.regionRowsProblem(rows)
+	case "Fan":
+		return c.fanRowsProblem(rows)
+	case "NestedFunnel":
+		return c.funnelRowsProblem(rows)
+	case "Dumbbell":
+		return c.pairedRowsProblem(rows, "a dumbbell gives each category one pair")
+	case "Waterfall":
+		return c.waterfallRowsProblem(rows)
+	case "Slope":
+		return c.pairedRowsProblem(rows, "a slope chart gives each entity one line")
+	case "CorrespondenceMap":
+		return c.correspondenceRowsProblem(rows)
+	}
+	return ""
+}
+
+// promotedSpecProblem is what is wrong with the kind-specific members a promoted chart
+// states (Phase 2656, D106), whatever its rows hold: (member, problem) or ("", "").
+func (c aChart) promotedSpecProblem() (string, string) {
+	switch c.kind() {
+	case "Fan":
+		if textAt(c, "series2") == "" {
+			return "series2", "names no series2; a fan mirrors two share series about its vertical, so name the mirrored column in series2"
+		}
+	case "Dumbbell":
+		if textAt(c, "series2") == "" {
+			return "series2", "names no series2; a dumbbell joins two series per category, so name the paired column in series2"
+		}
+	case "Slope":
+		if textAt(c, "series2") == "" {
+			return "series2", "names no series2; a slope chart compares two periods per entity, so name the second period in series2"
+		}
+		if present, t, finite := optAxisFloat(c, "moverThreshold"); present && (!finite || t < 0) {
+			return "moverThreshold", "declares a moverThreshold that is below zero or not a finite number; state a finite threshold >= 0"
+		}
+	case "NestedFunnel":
+		if s2, has := optPresentField(c, "series2"); has {
+			if str, ok := s2.(wire.Str); ok && string(str) == "" {
+				return "series2", "declares an empty series2; name the reference entity's column, or drop series2"
+			}
+		}
+		if rawStages, has := optPresentField(c, "stages"); has {
+			stages, _ := rawStages.(wire.Arr)
+			if len(stages) < 2 {
+				noun := "stages"
+				if len(stages) == 1 {
+					noun = "stage"
+				}
+				return "stages", fmt.Sprintf("states %d %s in stages; a funnel needs at least 2 nested stages", len(stages), noun)
+			}
+			counts := map[string]int{}
+			var order []string
+			for _, item := range stages {
+				s, _ := item.(wire.Str)
+				name := string(s)
+				if name == "" {
+					return "stages", "states an empty stage name in stages; give every stage a name"
+				}
+				if counts[name] == 0 {
+					order = append(order, name)
+				}
+				counts[name]++
+			}
+			for _, name := range order {
+				if counts[name] > 1 {
+					return "stages", fmt.Sprintf("names stage %s %d times in stages; each stage appears once", quoted(name), counts[name])
+				}
+			}
+		}
+	case "Waterfall":
+		if rawSteps, has := optPresentField(c, "steps"); has {
+			steps, _ := rawSteps.(wire.Arr)
+			counts := map[string]int{}
+			var order []string
+			for _, item := range steps {
+				stepObj, _ := item.(wire.Obj)
+				key := textAt(stepObj.Fields, "key")
+				if key == "" {
+					return "steps", "has a step in steps with no key, which no row can name"
+				}
+				if counts[key] == 0 {
+					order = append(order, key)
+				}
+				counts[key]++
+			}
+			for _, key := range order {
+				if counts[key] > 1 {
+					return "steps", fmt.Sprintf("has %d entries in steps with the key %s; each step needs at most one role", counts[key], quoted(key))
+				}
+			}
+		}
+	case "CorrespondenceMap":
+		if textAt(c, "rowField") == "" {
+			return "rowField", "names no rowField; a correspondence map plots row and column entities together, so name the row-entity column in rowField"
+		}
+		if textAt(c, "columnField") == "" {
+			return "columnField", "names no columnField; a correspondence map plots row and column entities together, so name the column-entity column in columnField"
+		}
+		if rawInertia, has := optPresentField(c, "inertia"); has {
+			shares, _ := rawInertia.(wire.Arr)
+			if len(shares) != 2 {
+				noun := "shares"
+				if len(shares) == 1 {
+					noun = "share"
+				}
+				return "inertia", fmt.Sprintf("states %d inertia %s; state exactly 2 shares [dim1, dim2]", len(shares), noun)
+			}
+			s0, ok0 := wireFiniteFloat(shares[0])
+			s1, ok1 := wireFiniteFloat(shares[1])
+			if !ok0 || !ok1 || !(s0 > 0 && s0 <= 1) || !(s1 > 0 && s1 <= 1) {
+				return "inertia", "states an inertia share outside (0, 1]; each axis explains a positive share at most 1"
+			}
+			if s0+s1 > 1.0+1e-6 {
+				return "inertia", "states two inertia shares whose sum exceeds 1; the two axes together cannot explain more than 100% of total inertia"
+			}
+		}
+	}
+	return "", ""
+}
+
+func (c aChart) duplicateKeyProblem(rows []markRow, what string) string {
+	xField := textAt(c, "xField")
+	counts := map[string]int{}
+	var order []string
+	for _, row := range rows {
+		key := row.text(xField)
+		if counts[key] == 0 {
+			order = append(order, key)
+		}
+		counts[key]++
+	}
+	for _, key := range order {
+		if counts[key] > 1 {
+			return fmt.Sprintf("has %d rows for %s; %s", counts[key], quoted(key), what)
+		}
+	}
+	return ""
+}
+
+func (c aChart) fanRowsProblem(rows []markRow) string {
+	if dup := c.duplicateKeyProblem(rows, "a fan gives each category one mirrored pair"); dup != "" {
+		return dup
+	}
+	primaryField := c.columns()[0]
+	mirroredField := textAt(c, "series2")
+	xField := textAt(c, "xField")
+	for _, row := range rows {
+		if c.withheld(row) {
+			continue
+		}
+		name := row.text(xField)
+		if v := row.number(primaryField); !math.IsNaN(v) && v < 0 {
+			return fmt.Sprintf("holds the negative share %s for %s; a fan wedge has no meaning below zero", row.text(primaryField), quoted(name))
+		}
+		if v := row.number(mirroredField); !math.IsNaN(v) && v < 0 {
+			return fmt.Sprintf("holds the negative share %s for %s; a fan wedge has no meaning below zero", row.text(mirroredField), quoted(name))
+		}
+	}
+	return ""
+}
+
+func (c aChart) funnelRowsProblem(rows []markRow) string {
+	if len(rows) == 0 {
+		return ""
+	}
+	if dup := c.duplicateKeyProblem(rows, "a funnel gives each stage one row"); dup != "" {
+		return dup
+	}
+	xField := textAt(c, "xField")
+	type keyedRow struct {
+		name string
+		row  markRow
+	}
+	byKey := map[string]markRow{}
+	var indexed []keyedRow
+	for _, row := range rows {
+		k := row.text(xField)
+		byKey[k] = row
+		indexed = append(indexed, keyedRow{k, row})
+	}
+	var ordered []keyedRow
+	if rawStages, has := optPresentField(c, "stages"); has {
+		stages, _ := rawStages.(wire.Arr)
+		for _, item := range stages {
+			s, _ := item.(wire.Str)
+			k := string(s)
+			r, found := byKey[k]
+			if !found {
+				return fmt.Sprintf("names stage %s in stages, which no row holds", quoted(k))
+			}
+			ordered = append(ordered, keyedRow{k, r})
+		}
+	} else {
+		if len(rows) == 1 {
+			return "has 1 stage; a funnel needs at least 2 nested stages"
+		}
+		ordered = indexed
+	}
+	checkLadder := func(col string) string {
+		hasPrev := false
+		var prevName, prevText string
+		var prevVal float64
+		for _, item := range ordered {
+			if c.withheld(item.row) {
+				continue
+			}
+			v := item.row.number(col)
+			if math.IsNaN(v) {
+				continue
+			}
+			if v < 0 {
+				return fmt.Sprintf("holds the negative value %s at stage %s; a funnel stage cannot be below zero", item.row.text(col), quoted(item.name))
+			}
+			if hasPrev && v > prevVal+1e-9 {
+				return fmt.Sprintf("is not nested: stage %s (%s) exceeds earlier stage %s (%s)", quoted(item.name), item.row.text(col), quoted(prevName), prevText)
+			}
+			hasPrev = true
+			prevName, prevText, prevVal = item.name, item.row.text(col), v
+		}
+		return ""
+	}
+	if err := checkLadder(c.columns()[0]); err != "" {
+		return err
+	}
+	if ref := textAt(c, "series2"); ref != "" {
+		return checkLadder(ref)
+	}
+	return ""
+}
+
+func (c aChart) pairedRowsProblem(rows []markRow, what string) string {
+	return c.duplicateKeyProblem(rows, what)
+}
+
+func canonicalSumText(v float64) string {
+	rounded := 0.0
+	if math.Abs(v) >= 1e-12 {
+		mag := math.Floor(math.Abs(v)*1e6+0.5) / 1e6
+		if v < 0 {
+			rounded = -mag
+		} else {
+			rounded = mag
+		}
+	}
+	return canonical.FormatFiniteDouble(rounded)
+}
+
+func (c aChart) waterfallRowsProblem(rows []markRow) string {
+	if dup := c.duplicateKeyProblem(rows, "a waterfall gives each step one bar"); dup != "" {
+		return dup
+	}
+	roles := map[string]string{}
+	if rawSteps, has := optPresentField(c, "steps"); has {
+		steps, _ := rawSteps.(wire.Arr)
+		for _, item := range steps {
+			stepObj, _ := item.(wire.Obj)
+			roles[textAt(stepObj.Fields, "key")] = textAt(stepObj.Fields, "kind")
+		}
+	}
+	xField := textAt(c, "xField")
+	valueField := c.columns()[0]
+	running := 0.0
+	tainted := false
+	for i, row := range rows {
+		name := row.text(xField)
+		kind := roles[name]
+		if kind == "" {
+			kind = "Delta"
+		}
+		if kind == "Start" && i > 0 {
+			return fmt.Sprintf("places Start step %s after the opening step; Start may appear only first", quoted(name))
+		}
+		if c.withheld(row) {
+			tainted = true
+			continue
+		}
+		v := row.number(valueField)
+		if math.IsNaN(v) {
+			tainted = true
+			continue
+		}
+		switch kind {
+		case "Start":
+			running = v
+			tainted = false
+		case "Delta":
+			running += v
+		case "Subtotal", "Total":
+			tol := 1e-6 * math.Max(1.0, math.Max(math.Abs(running), math.Abs(v)))
+			if !tainted && math.Abs(running-v) > tol {
+				return fmt.Sprintf("does not reconcile at %s: the steps sum to %s, not %s", quoted(name), canonicalSumText(running), row.text(valueField))
+			}
+			running = v
+			tainted = false
+		}
+	}
+	return ""
+}
+
+func (c aChart) correspondenceRowsProblem(rows []markRow) string {
+	rowField := textAt(c, "rowField")
+	colField := textAt(c, "columnField")
+	for _, row := range rows {
+		if c.withheld(row) {
+			continue
+		}
+		rName := row.text(rowField)
+		cName := row.text(colField)
+		if rName != "" && cName != "" {
+			return fmt.Sprintf("names both row %s and column %s on one row; give each row either a rowField label or a columnField label", quoted(rName), quoted(cName))
+		}
 	}
 	return ""
 }

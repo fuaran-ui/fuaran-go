@@ -3,7 +3,7 @@
 package idl
 
 // SourceSHA256 is the SHA-256 of the idl.json bytes this file was generated from.
-const SourceSHA256 = "5718a64d2c92547b580f045697a5c8ef8cc8cc7d721535e144300c1c1b2c5961"
+const SourceSHA256 = "027dc473b30d7aa7a3ad0b41f06d76d29abe60b67152badabb7f41d574fb139c"
 
 // SourceVersion is the idl.json format version.
 const SourceVersion = 1
@@ -81,6 +81,14 @@ var (
 		{Name: "outlierField", Optionality: Optional, Type: Type{Kind: TStr}},
 		{Name: "groupField", Optionality: Optional, Type: Type{Kind: TStr}},
 		{Name: "regions", Optionality: OmitDefault, Default: "[]", Type: Type{Kind: TList, Elem: &Type{Kind: TRecord, Name: "ChartRegion"}}},
+		{Name: "series2", Optionality: Optional, Type: Type{Kind: TStr}},
+		{Name: "stages", Optionality: Optional, Type: Type{Kind: TList, Elem: &Type{Kind: TStr}}},
+		{Name: "funnelBase", Optionality: Optional, Type: Type{Kind: TEnum, Name: "FunnelBase"}},
+		{Name: "steps", Optionality: Optional, Type: Type{Kind: TList, Elem: &Type{Kind: TRecord, Name: "WaterfallStep"}}},
+		{Name: "moverThreshold", Optionality: Optional, Type: Type{Kind: TFloat}},
+		{Name: "rowField", Optionality: Optional, Type: Type{Kind: TStr}},
+		{Name: "columnField", Optionality: Optional, Type: Type{Kind: TStr}},
+		{Name: "inertia", Optionality: Optional, Type: Type{Kind: TList, Elem: &Type{Kind: TFloat}}},
 		{Name: "onPointClick", Optionality: Optional, Type: Type{Kind: TFn, Wire: "<closure>"}},
 	}}
 	KindCodeBlock = Kind{Tag: "CodeBlock", Category: "Display", Fields: []Field{
@@ -373,7 +381,7 @@ var (
 	EnumCaptureSource       = Enum{Name: "CaptureSource", Cases: []string{"Camera", "Microphone"}}
 	EnumChannelDirection    = Enum{Name: "ChannelDirection", Cases: []string{"OutOnly", "TwoWay"}}
 	EnumChartDataLabels     = Enum{Name: "ChartDataLabels", Cases: []string{"Off", "Ends"}}
-	EnumChartKind           = Enum{Name: "ChartKind", Cases: []string{"Line", "Bar", "Area", "Pie", "Scatter", "Heatmap", "Donut", "Histogram", "BoxPlot", "RangeBar", "Treemap", "Sankey", "Choropleth"}}
+	EnumChartKind           = Enum{Name: "ChartKind", Cases: []string{"Line", "Bar", "Area", "Pie", "Scatter", "Heatmap", "Donut", "Histogram", "BoxPlot", "RangeBar", "Treemap", "Sankey", "Choropleth", "Fan", "NestedFunnel", "Dumbbell", "Waterfall", "Slope", "CorrespondenceMap"}}
 	EnumChartLegendPosition = Enum{Name: "ChartLegendPosition", Cases: []string{"Top", "Right", "Bottom", "None", "EndsWithSeries"}}
 	EnumChartSeriesAxis     = Enum{Name: "ChartSeriesAxis", Cases: []string{"Primary", "Secondary"}}
 	EnumChartSeriesKind     = Enum{Name: "ChartSeriesKind", Cases: []string{"Bar", "Line", "Area"}}
@@ -390,6 +398,7 @@ var (
 	EnumEmphasis            = Enum{Name: "Emphasis", Cases: []string{"Quiet", "Normal", "Loud"}}
 	EnumFileReadEncoding    = Enum{Name: "FileReadEncoding", Cases: []string{"Text", "Base64", "DataUrl"}}
 	EnumFontVoice           = Enum{Name: "FontVoice", Cases: []string{"Default", "Display", "Structural"}}
+	EnumFunnelBase          = Enum{Name: "FunnelBase", Cases: []string{"Reach", "Conversion"}}
 	EnumHashStrictness      = Enum{Name: "HashStrictness", Cases: []string{"StrictReplay", "AdvisoryWarning", "Enforced"}}
 	EnumHostEffect          = Enum{Name: "HostEffect", Cases: []string{"Pure", "ReadsHost", "WritesHost"}}
 	EnumIconSize            = Enum{Name: "IconSize", Cases: []string{"Small", "Medium", "Large"}}
@@ -419,6 +428,7 @@ var (
 	EnumToneVariant         = Enum{Name: "ToneVariant", Cases: []string{"Default", "Subdued", "Brand", "Success", "Warning", "Critical", "Info"}}
 	EnumTrackKind           = Enum{Name: "TrackKind", Cases: []string{"Subtitles", "Captions", "Descriptions", "Chapters"}}
 	EnumTrendPolarity       = Enum{Name: "TrendPolarity", Cases: []string{"HigherIsBetter", "LowerIsBetter"}}
+	EnumWaterfallStepKind   = Enum{Name: "WaterfallStepKind", Cases: []string{"Start", "Delta", "Subtotal", "Total"}}
 )
 
 // The union rows.
@@ -1328,6 +1338,10 @@ var (
 		{Name: "minY", Optionality: Required, Type: Type{Kind: TFloat}},
 		{Name: "width", Optionality: Required, Type: Type{Kind: TFloat}},
 	}}
+	RecordWaterfallStep = Record{Name: "WaterfallStep", Fields: []Field{
+		{Name: "key", Optionality: Required, Type: Type{Kind: TStr}},
+		{Name: "kind", Optionality: Required, Type: Type{Kind: TEnum, Name: "WaterfallStepKind"}},
+	}}
 )
 
 // The TreeOp rows.
@@ -1410,13 +1424,13 @@ var NodeFields = []Field{
 var Kinds = []*Kind{&KindBadge, &KindBox, &KindButton, &KindCallout, &KindChart, &KindCodeBlock, &KindCustom, &KindDataGrid, &KindDisclosure, &KindDivider, &KindDrawing, &KindEmbed, &KindErrorBoundary, &KindFact, &KindFileUpload, &KindFilters, &KindForm, &KindFragmentDecl, &KindFragmentRef, &KindHeading, &KindIcon, &KindImage, &KindLabelValueRow, &KindLink, &KindList, &KindMap, &KindMarkdown, &KindMath, &KindMedia, &KindMetric, &KindModal, &KindMount, &KindProgress, &KindScrollArea, &KindSelect, &KindSkeleton, &KindSparkline, &KindSplitPanel, &KindStepper, &KindSummaryList, &KindSwitch, &KindTabs, &KindText, &KindToast, &KindToggle, &KindTree}
 
 // Enums is every enum row, in idl.json order.
-var Enums = []*Enum{&EnumAppearance, &EnumBoxKey, &EnumBoxRole, &EnumCaptureSource, &EnumChannelDirection, &EnumChartDataLabels, &EnumChartKind, &EnumChartLegendPosition, &EnumChartSeriesAxis, &EnumChartSeriesKind, &EnumChartSeriesRole, &EnumChartXScale, &EnumCompareOp, &EnumCurveMethod, &EnumDateStyle, &EnumDateTimeVariant, &EnumDeterminismSource, &EnumDurationStyle, &EnumDurationUnit, &EnumEmbedPermission, &EnumEmphasis, &EnumFileReadEncoding, &EnumFontVoice, &EnumHashStrictness, &EnumHostEffect, &EnumIconSize, &EnumImageAspect, &EnumImageFit, &EnumImageLoading, &EnumImageVariant, &EnumLinkProtection, &EnumLiveRegionKind, &EnumMathDisplay, &EnumModalityKind, &EnumMotion, &EnumNavigateTarget, &EnumOrientation, &EnumRelativeTimeUnit, &EnumScrollOrientation, &EnumSortDirection, &EnumStyleRole, &EnumStyleWeight, &EnumSurfaceRole, &EnumTextAnchor, &EnumTextDirection, &EnumTextFormat, &EnumTimeGrain, &EnumTimeStyle, &EnumToggleAppearance, &EnumToneVariant, &EnumTrackKind, &EnumTrendPolarity}
+var Enums = []*Enum{&EnumAppearance, &EnumBoxKey, &EnumBoxRole, &EnumCaptureSource, &EnumChannelDirection, &EnumChartDataLabels, &EnumChartKind, &EnumChartLegendPosition, &EnumChartSeriesAxis, &EnumChartSeriesKind, &EnumChartSeriesRole, &EnumChartXScale, &EnumCompareOp, &EnumCurveMethod, &EnumDateStyle, &EnumDateTimeVariant, &EnumDeterminismSource, &EnumDurationStyle, &EnumDurationUnit, &EnumEmbedPermission, &EnumEmphasis, &EnumFileReadEncoding, &EnumFontVoice, &EnumFunnelBase, &EnumHashStrictness, &EnumHostEffect, &EnumIconSize, &EnumImageAspect, &EnumImageFit, &EnumImageLoading, &EnumImageVariant, &EnumLinkProtection, &EnumLiveRegionKind, &EnumMathDisplay, &EnumModalityKind, &EnumMotion, &EnumNavigateTarget, &EnumOrientation, &EnumRelativeTimeUnit, &EnumScrollOrientation, &EnumSortDirection, &EnumStyleRole, &EnumStyleWeight, &EnumSurfaceRole, &EnumTextAnchor, &EnumTextDirection, &EnumTextFormat, &EnumTimeGrain, &EnumTimeStyle, &EnumToggleAppearance, &EnumToneVariant, &EnumTrackKind, &EnumTrendPolarity, &EnumWaterfallStepKind}
 
 // Unions is every union row, in idl.json order.
 var Unions = []*Union{&UnionAction, &UnionBinding, &UnionBoxLayout, &UnionCallResultTarget, &UnionCellFormat, &UnionCellKindErased, &UnionChartAnnotation, &UnionChartAnnotationRange, &UnionChartAnnotationX, &UnionChartHandleMove, &UnionChartScale, &UnionChartYScale, &UnionColumnWidth, &UnionCurveCommand, &UnionDrawingScaleKind, &UnionFormFieldKind, &UnionFormat, &UnionFragmentArg, &UnionHoleDecl, &UnionHoleValueSpace, &UnionLocalFlushTrigger, &UnionLocaleSource, &UnionMediaKind, &UnionScalar, &UnionShape, &UnionTextSource}
 
 // Records is every record row, in idl.json order.
-var Records = []*Record{&RecordAccessibility, &RecordAffordance, &RecordAffordanceAlias, &RecordButtonGroupItem, &RecordChartHandle, &RecordChartInterval, &RecordChartRegion, &RecordChartSeriesSpec, &RecordChartSort, &RecordColumnErased, &RecordCompareRule, &RecordContentHash, &RecordDateTimeRangePair, &RecordDefaultSort, &RecordDrawPoint, &RecordDrawStyle, &RecordDrawingAxisBinding, &RecordDrawingHandle, &RecordDrawingManipulation, &RecordDrawingScale, &RecordEffectClass, &RecordFieldRule, &RecordFilterSpec, &RecordFormField, &RecordGuestChannel, &RecordInvokeArg, &RecordKeyBinding, &RecordMapMarker, &RecordMarkdownCitation, &RecordMetricComparison, &RecordRangePair, &RecordRowAction, &RecordSelectOption, &RecordSelectOptionGroup, &RecordSemanticStyle, &RecordSrcSetEntry, &RecordStateBehaviour, &RecordStaticRows, &RecordStyleDelta, &RecordSwitchCase, &RecordTabHeader, &RecordTableCitation, &RecordTrackEntry, &RecordTransformParam, &RecordTreeItem, &RecordViewBox}
+var Records = []*Record{&RecordAccessibility, &RecordAffordance, &RecordAffordanceAlias, &RecordButtonGroupItem, &RecordChartHandle, &RecordChartInterval, &RecordChartRegion, &RecordChartSeriesSpec, &RecordChartSort, &RecordColumnErased, &RecordCompareRule, &RecordContentHash, &RecordDateTimeRangePair, &RecordDefaultSort, &RecordDrawPoint, &RecordDrawStyle, &RecordDrawingAxisBinding, &RecordDrawingHandle, &RecordDrawingManipulation, &RecordDrawingScale, &RecordEffectClass, &RecordFieldRule, &RecordFilterSpec, &RecordFormField, &RecordGuestChannel, &RecordInvokeArg, &RecordKeyBinding, &RecordMapMarker, &RecordMarkdownCitation, &RecordMetricComparison, &RecordRangePair, &RecordRowAction, &RecordSelectOption, &RecordSelectOptionGroup, &RecordSemanticStyle, &RecordSrcSetEntry, &RecordStateBehaviour, &RecordStaticRows, &RecordStyleDelta, &RecordSwitchCase, &RecordTabHeader, &RecordTableCitation, &RecordTrackEntry, &RecordTransformParam, &RecordTreeItem, &RecordViewBox, &RecordWaterfallStep}
 
 // Ops is every TreeOp row, in idl.json order.
 var Ops = []*Op{&OpAppendText, &OpBatch, &OpEditNode, &OpInsertChild, &OpMoveNode, &OpPatchStyle, &OpRemoveNode, &OpReorderChildren, &OpReplaceBinding, &OpReplaceRoot, &OpUpdateAccessibility, &OpUpdateProp, &OpUpdateState, &OpUpdateStyle, &OpUpdateTooltip}
