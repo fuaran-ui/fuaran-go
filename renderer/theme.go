@@ -51,6 +51,7 @@ var kindClassMap = map[string]string{
 	"Form":       "fuaran-kind-form",
 	"Filters":    "fuaran-kind-filters",
 	"Button":     "fuaran-kind-button",
+	"Toggle":     "fuaran-kind-toggle",
 	"FileUpload": "fuaran-kind-file-upload",
 	"Select":     "fuaran-kind-select",
 	// Visualisation

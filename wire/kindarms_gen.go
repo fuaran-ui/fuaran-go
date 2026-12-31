@@ -50,6 +50,7 @@ type kindArms interface {
 	armTabs(w *walkState, obj map[string]any, path string) Obj
 	armText(w *walkState, obj map[string]any, path string) Obj
 	armToast(w *walkState, obj map[string]any, path string) Obj
+	armToggle(w *walkState, obj map[string]any, path string) Obj
 	armTree(w *walkState, obj map[string]any, path string) Obj
 }
 
@@ -233,6 +234,10 @@ func (tableArms) armToast(w *walkState, obj map[string]any, path string) Obj {
 	return decodeKindByTable(w, obj, path, &idl.KindToast)
 }
 
+func (tableArms) armToggle(w *walkState, obj map[string]any, path string) Obj {
+	return decodeKindByTable(w, obj, path, &idl.KindToggle)
+}
+
 func (tableArms) armTree(w *walkState, obj map[string]any, path string) Obj {
 	return decodeKindByTable(w, obj, path, &idl.KindTree)
 }
@@ -328,6 +333,8 @@ func dispatchKindArm(a kindArms, w *walkState, tag string, obj map[string]any, p
 		return a.armText(w, obj, path)
 	case "Toast":
 		return a.armToast(w, obj, path)
+	case "Toggle":
+		return a.armToggle(w, obj, path)
 	case "Tree":
 		return a.armTree(w, obj, path)
 	}

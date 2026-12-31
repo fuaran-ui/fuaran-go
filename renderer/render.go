@@ -611,6 +611,8 @@ func (r *renderer) renderKind(node wire.Node, semanticAttrs []attr) string {
 		return r.drawing(fields)
 	case "Button":
 		return r.button(node, fields, semanticAttrs)
+	case "Toggle":
+		return r.toggleControl(fields)
 	case "Select":
 		return r.selectControl(fields)
 	case "Form":
@@ -2170,6 +2172,41 @@ func (r *renderer) button(node wire.Node, fields map[string]wire.Value, semantic
 		attrs = append(attrs, attr{"disabled", ""})
 	}
 	return textElement("button", attrs, r.text(fields["label"]))
+}
+
+func (r *renderer) toggleControl(fields map[string]wire.Value) string {
+	current := false
+	if v, ok := r.resolve(fields["value"]).(wire.Bool); ok && bool(v) {
+		current = true
+	}
+	isSwitch := true
+	if app, ok := fields["appearance"].(wire.Str); ok && string(app) == "Checkbox" {
+		isSwitch = false
+	}
+	appearanceClass := "fuaran-toggle-switch"
+	if !isSwitch {
+		appearanceClass = "fuaran-toggle-checkbox"
+	}
+	inputAttrs := []attr{
+		{"class", "fuaran-toggle-input"},
+		{"type", "checkbox"},
+	}
+	if isSwitch {
+		checkedStr := "false"
+		if current {
+			checkedStr = "true"
+		}
+		inputAttrs = append(inputAttrs, attr{"role", "switch"}, attr{"aria-checked", checkedStr})
+	}
+	if current {
+		inputAttrs = append(inputAttrs, attr{"checked", ""})
+	}
+	if v, ok := r.resolve(fields["disabled"]).(wire.Bool); ok && bool(v) {
+		inputAttrs = append(inputAttrs, attr{"disabled", ""})
+	}
+	input := voidElement("input", inputAttrs)
+	label := element("span", []attr{{"class", "fuaran-toggle-label"}}, escapeText(r.text(fields["label"])))
+	return element("label", []attr{{"class", "fuaran-toggle " + appearanceClass}}, input+label)
 }
 
 func (r *renderer) selectControl(fields map[string]wire.Value) string {

@@ -3,7 +3,7 @@
 package idl
 
 // SourceSHA256 is the SHA-256 of the idl.json bytes this file was generated from.
-const SourceSHA256 = "090a083188fdd0b26414f13d30e1bf9d4df67b327029becd357929616425e751"
+const SourceSHA256 = "d6970a51b1427a48bcbba73e84775fd3eda4fa0ffb572999aec5252a4fc7fcdd"
 
 // SourceVersion is the idl.json format version.
 const SourceVersion = 1
@@ -36,6 +36,7 @@ var (
 		{Name: "dismissable", Optionality: OmitDefault, Default: "false", Type: Type{Kind: TBool}},
 		{Name: "heading", Optionality: Optional, Type: Type{Kind: TUnion, Name: "TextSource"}},
 		{Name: "icon", Optionality: Optional, Type: Type{Kind: TStr}},
+		{Name: "onDismiss", Optionality: Optional, Type: Type{Kind: TUnion, Name: "Action"}},
 	}}
 	KindChart = Kind{Tag: "Chart", Category: "Visualisation", Fields: []Field{
 		{Name: "kind", Optionality: Required, Type: Type{Kind: TEnum, Name: "ChartKind"}},
@@ -348,6 +349,14 @@ var (
 		{Name: "message", Optionality: Required, Type: Type{Kind: TUnion, Name: "TextSource"}},
 		{Name: "open", Optionality: Required, Type: Type{Kind: TUnion, Name: "Binding", Args: []Type{{Kind: TBool}}}},
 	}}
+	KindToggle = Kind{Tag: "Toggle", Category: "Input", Fields: []Field{
+		{Name: "label", Optionality: Required, Type: Type{Kind: TUnion, Name: "TextSource"}},
+		{Name: "value", Optionality: Required, Type: Type{Kind: TUnion, Name: "Binding", Args: []Type{{Kind: TBool}}}},
+		{Name: "onChange", Optionality: Optional, Type: Type{Kind: TFn, Wire: "<closure>"}},
+		{Name: "disabled", Optionality: Optional, Type: Type{Kind: TUnion, Name: "Binding", Args: []Type{{Kind: TBool}}}},
+		{Name: "appearance", Optionality: OmitDefault, Default: "\"Switch\"", Type: Type{Kind: TEnum, Name: "ToggleAppearance"}},
+		{Name: "affordance", Optionality: Optional, Type: Type{Kind: TRecord, Name: "Affordance"}},
+	}}
 	KindTree = Kind{Tag: "Tree", Category: "Display", Fields: []Field{
 		{Name: "expandedStateKey", Optionality: Optional, Type: Type{Kind: TStr}},
 		{Name: "items", Optionality: Required, Type: Type{Kind: TList, Elem: &Type{Kind: TRecord, Name: "TreeItem"}}},
@@ -406,6 +415,7 @@ var (
 	EnumTextFormat          = Enum{Name: "TextFormat", Cases: []string{"email", "url", "tel", "password"}, HostCases: []string{"Email", "Url", "Tel", "Password"}}
 	EnumTimeGrain           = Enum{Name: "TimeGrain", Cases: []string{"Second", "Minute", "Hour", "Day"}}
 	EnumTimeStyle           = Enum{Name: "TimeStyle", Cases: []string{"Short", "Medium", "Long", "Full"}}
+	EnumToggleAppearance    = Enum{Name: "ToggleAppearance", Cases: []string{"Switch", "Checkbox"}}
 	EnumToneVariant         = Enum{Name: "ToneVariant", Cases: []string{"Default", "Subdued", "Brand", "Success", "Warning", "Critical", "Info"}}
 	EnumTrackKind           = Enum{Name: "TrackKind", Cases: []string{"Subtitles", "Captions", "Descriptions", "Chapters"}}
 	EnumTrendPolarity       = Enum{Name: "TrendPolarity", Cases: []string{"HigherIsBetter", "LowerIsBetter"}}
@@ -1392,10 +1402,10 @@ var NodeFields = []Field{
 }
 
 // Kinds is every NodeKind row, in idl.json order.
-var Kinds = []*Kind{&KindBadge, &KindBox, &KindButton, &KindCallout, &KindChart, &KindCodeBlock, &KindCustom, &KindDataGrid, &KindDisclosure, &KindDivider, &KindDrawing, &KindEmbed, &KindErrorBoundary, &KindFact, &KindFileUpload, &KindFilters, &KindForm, &KindFragmentDecl, &KindFragmentRef, &KindHeading, &KindIcon, &KindImage, &KindLabelValueRow, &KindLink, &KindList, &KindMap, &KindMarkdown, &KindMath, &KindMedia, &KindMetric, &KindModal, &KindMount, &KindProgress, &KindScrollArea, &KindSelect, &KindSkeleton, &KindSparkline, &KindSplitPanel, &KindStepper, &KindSummaryList, &KindSwitch, &KindTabs, &KindText, &KindToast, &KindTree}
+var Kinds = []*Kind{&KindBadge, &KindBox, &KindButton, &KindCallout, &KindChart, &KindCodeBlock, &KindCustom, &KindDataGrid, &KindDisclosure, &KindDivider, &KindDrawing, &KindEmbed, &KindErrorBoundary, &KindFact, &KindFileUpload, &KindFilters, &KindForm, &KindFragmentDecl, &KindFragmentRef, &KindHeading, &KindIcon, &KindImage, &KindLabelValueRow, &KindLink, &KindList, &KindMap, &KindMarkdown, &KindMath, &KindMedia, &KindMetric, &KindModal, &KindMount, &KindProgress, &KindScrollArea, &KindSelect, &KindSkeleton, &KindSparkline, &KindSplitPanel, &KindStepper, &KindSummaryList, &KindSwitch, &KindTabs, &KindText, &KindToast, &KindToggle, &KindTree}
 
 // Enums is every enum row, in idl.json order.
-var Enums = []*Enum{&EnumAppearance, &EnumBoxKey, &EnumBoxRole, &EnumCaptureSource, &EnumChannelDirection, &EnumChartDataLabels, &EnumChartKind, &EnumChartLegendPosition, &EnumChartSeriesAxis, &EnumChartSeriesKind, &EnumChartSeriesRole, &EnumChartXScale, &EnumCompareOp, &EnumCurveMethod, &EnumDateStyle, &EnumDateTimeVariant, &EnumDeterminismSource, &EnumDurationStyle, &EnumDurationUnit, &EnumEmbedPermission, &EnumEmphasis, &EnumFileReadEncoding, &EnumFontVoice, &EnumHashStrictness, &EnumHostEffect, &EnumIconSize, &EnumImageAspect, &EnumImageFit, &EnumImageLoading, &EnumImageVariant, &EnumLinkProtection, &EnumLiveRegionKind, &EnumMathDisplay, &EnumModalityKind, &EnumMotion, &EnumNavigateTarget, &EnumOrientation, &EnumRelativeTimeUnit, &EnumScrollOrientation, &EnumSortDirection, &EnumStyleRole, &EnumStyleWeight, &EnumSurfaceRole, &EnumTextAnchor, &EnumTextDirection, &EnumTextFormat, &EnumTimeGrain, &EnumTimeStyle, &EnumToneVariant, &EnumTrackKind, &EnumTrendPolarity}
+var Enums = []*Enum{&EnumAppearance, &EnumBoxKey, &EnumBoxRole, &EnumCaptureSource, &EnumChannelDirection, &EnumChartDataLabels, &EnumChartKind, &EnumChartLegendPosition, &EnumChartSeriesAxis, &EnumChartSeriesKind, &EnumChartSeriesRole, &EnumChartXScale, &EnumCompareOp, &EnumCurveMethod, &EnumDateStyle, &EnumDateTimeVariant, &EnumDeterminismSource, &EnumDurationStyle, &EnumDurationUnit, &EnumEmbedPermission, &EnumEmphasis, &EnumFileReadEncoding, &EnumFontVoice, &EnumHashStrictness, &EnumHostEffect, &EnumIconSize, &EnumImageAspect, &EnumImageFit, &EnumImageLoading, &EnumImageVariant, &EnumLinkProtection, &EnumLiveRegionKind, &EnumMathDisplay, &EnumModalityKind, &EnumMotion, &EnumNavigateTarget, &EnumOrientation, &EnumRelativeTimeUnit, &EnumScrollOrientation, &EnumSortDirection, &EnumStyleRole, &EnumStyleWeight, &EnumSurfaceRole, &EnumTextAnchor, &EnumTextDirection, &EnumTextFormat, &EnumTimeGrain, &EnumTimeStyle, &EnumToggleAppearance, &EnumToneVariant, &EnumTrackKind, &EnumTrendPolarity}
 
 // Unions is every union row, in idl.json order.
 var Unions = []*Union{&UnionAction, &UnionBinding, &UnionBoxLayout, &UnionCallResultTarget, &UnionCellFormat, &UnionCellKindErased, &UnionChartAnnotation, &UnionChartAnnotationRange, &UnionChartAnnotationX, &UnionChartHandleMove, &UnionChartScale, &UnionChartYScale, &UnionColumnWidth, &UnionCurveCommand, &UnionDrawingScaleKind, &UnionFormFieldKind, &UnionFormat, &UnionFragmentArg, &UnionHoleDecl, &UnionHoleValueSpace, &UnionLocalFlushTrigger, &UnionLocaleSource, &UnionMediaKind, &UnionScalar, &UnionShape, &UnionTextSource}
