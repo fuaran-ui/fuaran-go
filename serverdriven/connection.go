@@ -44,6 +44,8 @@ type Connection struct {
 	mu            sync.Mutex
 	seq           int
 	buffer        []Frame
+	bufferHead    int
+	bufferCount   int
 	bufferCap     int
 	onReject      func(Reject)
 	projectReject func(Reject) []wire.Obj
@@ -157,13 +159,32 @@ func (c *Connection) pushOps(opsList []wire.Obj) error {
 	return c.channel.Push(frame)
 }
 
-// bufferFrame appends to the replay buffer, evicting the oldest frame at
-// capacity.
-func (c *Connection) bufferFrame(frame Frame) {
-	if len(c.buffer) >= c.bufferCap && len(c.buffer) > 0 {
-		c.buffer = c.buffer[1:]
+// evictOldestFrame zeroes the oldest ring-buffer slot so its Frame.Ops slice is
+// immediately eligible for garbage collection, then advances the head cursor.
+func (c *Connection) evictOldestFrame() {
+	if c.bufferCount == 0 {
+		return
 	}
-	c.buffer = append(c.buffer, frame)
+	c.buffer[c.bufferHead] = Frame{}
+	c.bufferHead = (c.bufferHead + 1) % c.bufferCap
+	c.bufferCount--
+}
+
+// bufferFrame writes to the bounded ring buffer, evicting and zeroing the
+// oldest slot at capacity without reslicing or reallocating the backing array.
+func (c *Connection) bufferFrame(frame Frame) {
+	if c.bufferCap <= 0 {
+		return
+	}
+	if c.buffer == nil {
+		c.buffer = make([]Frame, c.bufferCap)
+	}
+	for c.bufferCount >= c.bufferCap {
+		c.evictOldestFrame()
+	}
+	slot := (c.bufferHead + c.bufferCount) % c.bufferCap
+	c.buffer[slot] = frame
+	c.bufferCount++
 }
 
 // Resync re-pushes every RETAINED buffered frame newer than lastSeq — the
@@ -176,7 +197,8 @@ func (c *Connection) Resync(lastSeq int) (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	replayed := 0
-	for _, frame := range c.buffer {
+	for i := 0; i < c.bufferCount; i++ {
+		frame := c.buffer[(c.bufferHead+i)%c.bufferCap]
 		if frame.Seq > lastSeq {
 			if err := c.channel.Push(frame); err != nil {
 				return replayed, err

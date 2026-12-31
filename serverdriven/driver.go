@@ -53,30 +53,24 @@ type Reject struct {
 // The host holds its model in the handler's closure.
 type Handler func(tree wire.Node, ev Event) ([]wire.Obj, error)
 
+var legitimateEventsByKind = map[string]map[string]bool{
+	"Button":     {"click": true},
+	"Select":     {"change": true},
+	"Form":       {"submit": true, "change": true, "input": true},
+	"Filters":    {"change": true, "input": true, "click": true},
+	"FileUpload": {"change": true, "file-read": true},
+	"Tabs":       {"click": true, "change": true},
+	"Stepper":    {"click": true, "change": true},
+	"Disclosure": {"click": true, "change": true, "toggle": true},
+}
+
 // legitimateEvents returns the event names a node's kind accepts (the G1
 // event-legitimacy check). Mirrors the sibling driver's table; a kind not
 // listed accepts nothing (default-deny — only interactive kinds take events).
+// Backed by the read-only package table above so per-event checks do not
+// allocate.
 func legitimateEvents(kind string) map[string]bool {
-	switch kind {
-	case "Button":
-		return map[string]bool{"click": true}
-	case "Select":
-		return map[string]bool{"change": true}
-	case "Form":
-		return map[string]bool{"submit": true, "change": true, "input": true}
-	case "Filters":
-		return map[string]bool{"change": true, "input": true, "click": true}
-	case "FileUpload":
-		return map[string]bool{"change": true, "file-read": true}
-	case "Tabs":
-		return map[string]bool{"click": true, "change": true}
-	case "Stepper":
-		return map[string]bool{"click": true, "change": true}
-	case "Disclosure":
-		return map[string]bool{"click": true, "change": true, "toggle": true}
-	default:
-		return nil
-	}
+	return legitimateEventsByKind[kind]
 }
 
 // Session is the server-held tree plus the host event handler. It is not

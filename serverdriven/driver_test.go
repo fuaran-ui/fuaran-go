@@ -185,3 +185,29 @@ func TestFormFieldRuleIsNotEnforcedByTheDriver(t *testing.T) {
 		t.Errorf("handler saw %q, want \"submit\" — the rule decision is the host's", saw)
 	}
 }
+
+func TestLegitimateEventsZeroAllocs(t *testing.T) {
+	kinds := []string{
+		"Button", "Select", "Form", "Filters", "FileUpload",
+		"Tabs", "Stepper", "Disclosure", "Box", "DataGrid", "Unknown",
+	}
+	var sink bool
+	allocs := testing.AllocsPerRun(100, func() {
+		for _, k := range kinds {
+			sink = legitimateEvents(k)["click"]
+		}
+	})
+	_ = sink
+	if allocs != 0 {
+		t.Errorf("legitimateEvents allocated %.2f times per run, want 0", allocs)
+	}
+}
+
+func BenchmarkLegitimateEvents(b *testing.B) {
+	b.ReportAllocs()
+	var sink bool
+	for i := 0; i < b.N; i++ {
+		sink = legitimateEvents("Form")["submit"]
+	}
+	_ = sink
+}

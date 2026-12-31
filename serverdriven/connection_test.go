@@ -97,3 +97,73 @@ func TestReplayBufferEvictsOldestAtCapacity(t *testing.T) {
 		t.Errorf("retained frames = seq %d,%d, want 4,5", replayed[0].Seq, replayed[1].Seq)
 	}
 }
+
+func TestReplayRingBufferWrapAroundZeroesEvictedSlotsWithoutRealloc(t *testing.T) {
+	ch := &InMemoryChannel{}
+	conn := NewConnection("c1", newCounterSession(t), ch, WithReplayBufferCapacity(4))
+
+	// Fill to capacity first so the fixed ring buffer is allocated once.
+	for i := 0; i < 4; i++ {
+		if err := conn.Handle(clickInc("c1", i)); err != nil {
+			t.Fatalf("Handle(%d): %v", i, err)
+		}
+	}
+	if len(conn.buffer) != 4 || cap(conn.buffer) != 4 {
+		t.Fatalf("ring buffer len=%d cap=%d, want 4,4", len(conn.buffer), cap(conn.buffer))
+	}
+	backingPtr := &conn.buffer[0]
+
+	// Verify evictOldestFrame explicitly zeroes the evicted slot to Frame{}.
+	oldHead := conn.bufferHead
+	conn.evictOldestFrame()
+	if conn.buffer[oldHead].Seq != 0 || conn.buffer[oldHead].Ops != nil {
+		t.Fatalf("evicted slot %d was not zeroed: %+v", oldHead, conn.buffer[oldHead])
+	}
+
+	// Drive across multiple wrap-arounds (up to 25 total frames).
+	for i := 4; i < 25; i++ {
+		if err := conn.Handle(clickInc("c1", i)); err != nil {
+			t.Fatalf("Handle(%d): %v", i, err)
+		}
+	}
+	if &conn.buffer[0] != backingPtr {
+		t.Error("ring buffer reallocated its backing slice across wrap-around evictions")
+	}
+
+	// No slot in the backing slice may retain an evicted frame older than seq 22.
+	for idx, f := range conn.buffer {
+		if f.Seq < 22 || f.Seq > 25 {
+			t.Errorf("slot %d holds stale seq %d outside retained window [22..25]", idx, f.Seq)
+		}
+	}
+
+	// Full tail Resync(0) replays 22, 23, 24, 25 in oldest-to-newest order.
+	before := len(ch.Pushed())
+	n, err := conn.Resync(0)
+	if err != nil {
+		t.Fatalf("Resync(0): %v", err)
+	}
+	if n != 4 {
+		t.Fatalf("Resync(0) replayed %d frames, want 4", n)
+	}
+	replayed := ch.Pushed()[before:]
+	for idx, wantSeq := range []int{22, 23, 24, 25} {
+		if replayed[idx].Seq != wantSeq {
+			t.Errorf("replayed[%d].Seq = %d, want %d", idx, replayed[idx].Seq, wantSeq)
+		}
+	}
+
+	// Partial Resync(23) replays 24, 25.
+	beforePartial := len(ch.Pushed())
+	nPartial, err := conn.Resync(23)
+	if err != nil {
+		t.Fatalf("Resync(23): %v", err)
+	}
+	if nPartial != 2 {
+		t.Fatalf("Resync(23) replayed %d frames, want 2", nPartial)
+	}
+	partial := ch.Pushed()[beforePartial:]
+	if partial[0].Seq != 24 || partial[1].Seq != 25 {
+		t.Errorf("partial replayed seqs = %d,%d, want 24,25", partial[0].Seq, partial[1].Seq)
+	}
+}
