@@ -521,3 +521,63 @@ func renderHTMLWithEgress(t *testing.T, node wire.Node, sources BindingSources, 
 	}
 	return html
 }
+
+func TestEscapeTextAndAttrSinglePassSliceParity(t *testing.T) {
+	if got := escapeText(""); got != "" {
+		t.Errorf("escapeText empty = %q", got)
+	}
+	if got := escapeAttr(""); got != "" {
+		t.Errorf("escapeAttr empty = %q", got)
+	}
+	clean := "Revenue 2026 — Café 🚀"
+	if got := escapeText(clean); got != clean {
+		t.Errorf("escapeText clean = %q, want %q", got, clean)
+	}
+	if got := escapeAttr(clean); got != clean {
+		t.Errorf("escapeAttr clean = %q, want %q", got, clean)
+	}
+	if allocs := testing.AllocsPerRun(20, func() { _ = escapeText(clean); _ = escapeAttr(clean) }); allocs != 0 {
+		t.Errorf("clean escapeText/escapeAttr allocated %.1f objects/run, want 0", allocs)
+	}
+	sample := `&<>"' middle <&> "' end&`
+	if got, want := escapeText(sample), `&amp;&lt;&gt;"' middle &lt;&amp;&gt; "' end&amp;`; got != want {
+		t.Errorf("escapeText = %q, want %q", got, want)
+	}
+	if got, want := escapeAttr(sample), `&amp;&lt;&gt;&quot;&#x27; middle &lt;&amp;&gt; &quot;&#x27; end&amp;`; got != want {
+		t.Errorf("escapeAttr = %q, want %q", got, want)
+	}
+}
+
+func TestStreamingFragmentRefCyclesAndDiamondReuse(t *testing.T) {
+	direct := mustDecode(t, `{"id":"root","kind":{"$type":"Box","children":[`+
+		`{"id":"decl-a","kind":{"$type":"FragmentDecl","body":{"id":"body-a","kind":{"$type":"FragmentRef","name":"A"}},"name":"A"}},`+
+		`{"id":"ref-a","kind":{"$type":"FragmentRef","name":"A"}}`+
+		`],"layout":{"$type":"Auto"},"role":"Group"}}`)
+	directHTML := renderHTML(t, direct, BindingSources{})
+	if !strings.Contains(directHTML, `data-fuaran-fragment-cycle="A"`) {
+		t.Errorf("direct FragmentRef cycle missing cycle placeholder:\n%s", directHTML)
+	}
+
+	mutual := mustDecode(t, `{"id":"root","kind":{"$type":"Box","children":[`+
+		`{"id":"decl-a","kind":{"$type":"FragmentDecl","body":{"id":"to-b","kind":{"$type":"FragmentRef","name":"B"}},"name":"A"}},`+
+		`{"id":"decl-b","kind":{"$type":"FragmentDecl","body":{"id":"to-a","kind":{"$type":"FragmentRef","name":"A"}},"name":"B"}},`+
+		`{"id":"start","kind":{"$type":"FragmentRef","name":"A"}}`+
+		`],"layout":{"$type":"Auto"},"role":"Group"}}`)
+	mutualHTML := renderHTML(t, mutual, BindingSources{})
+	if !strings.Contains(mutualHTML, `data-fuaran-fragment-cycle="A"`) {
+		t.Errorf("mutual FragmentRef cycle missing cycle placeholder:\n%s", mutualHTML)
+	}
+
+	diamond := mustDecode(t, `{"id":"root","kind":{"$type":"Box","children":[`+
+		`{"id":"decl-chip","kind":{"$type":"FragmentDecl","body":{"id":"b","kind":{"$type":"Badge","label":"Shared"}},"name":"Chip"}},`+
+		`{"id":"r1","kind":{"$type":"FragmentRef","name":"Chip"}},`+
+		`{"id":"r2","kind":{"$type":"FragmentRef","name":"Chip"}}`+
+		`],"layout":{"$type":"Auto"},"role":"Group"}}`)
+	diamondHTML := renderHTML(t, diamond, BindingSources{})
+	if strings.Contains(diamondHTML, "fuaran-fragment-cycle") {
+		t.Errorf("diamond FragmentRef reuse falsely triggered cycle guard:\n%s", diamondHTML)
+	}
+	if count := strings.Count(diamondHTML, "Shared"); count != 2 {
+		t.Errorf("diamond FragmentRef rendered %d copies of Shared, want 2:\n%s", count, diamondHTML)
+	}
+}

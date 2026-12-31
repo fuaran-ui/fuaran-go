@@ -299,3 +299,33 @@ func TestALiteralDoesNotWinAKeyFromTheDeclarationAfterIt(t *testing.T) {
 		t.Errorf("s seeded %v, want 7", got)
 	}
 }
+
+func TestPreIndexedSeedWalkVisitsObjectMembersInCanonicalKeyOrder(t *testing.T) {
+	// Metric has both "trend" and "value"; "trend" < "value" in canonical wire
+	// member order, so trend's default must win deterministically across repeated
+	// map builds regardless of Go's randomised map iteration seed.
+	doc := `{"id":"m","kind":{"$type":"Metric","label":"L",` +
+		`"value":{"$type":"State","defaultValue":99,"key":"k"},` +
+		`"trend":{"$type":"State","defaultValue":12,"key":"k"}}}`
+	for i := 0; i < 32; i++ {
+		n := mustDecode(t, doc)
+		if got := CollectStateSeeds(n)["k"]; got != wire.Int(12) {
+			t.Fatalf("run %d: k seeded %v, want 12 (canonical member order)", i, got)
+		}
+	}
+}
+
+func TestUnseededTreeCollectStateSeedsAllocatesZero(t *testing.T) {
+	doc := mustDecode(t, `{"id":"root","kind":{"$type":"Box","children":[`+
+		`{"id":"h","kind":{"$type":"Heading","level":2,"text":"Overview","variant":"Standard"}},`+
+		`{"id":"m","kind":{"$type":"Metric","label":"Revenue","value":{"$type":"Static","value":4200},"style":{"tone":"Positive"}}}`+
+		`],"layout":{"$type":"Auto"},"role":"Dashboard"}}`)
+	allocs := testing.AllocsPerRun(20, func() {
+		if seeds := CollectStateSeeds(doc); len(seeds) != 0 {
+			t.Fatalf("unexpected seeds: %v", seeds)
+		}
+	})
+	if allocs != 0 {
+		t.Errorf("CollectStateSeeds on unseeded tree allocated %.1f objects/run, want 0", allocs)
+	}
+}

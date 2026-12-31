@@ -104,14 +104,75 @@ func WithStateSeeds(node wire.Node, sources BindingSources) BindingSources {
 	return out
 }
 
-// seedWalkNode types a node by its kind's row and its envelope's.
-func seedWalkNode(n wire.Node, seeds *map[string]wire.Value) {
-	var rows []idl.Field
-	if k, ok := idl.KindByTag(n.Kind.Tag); ok {
-		rows = k.Fields
+// unionCaseKey indexes pre-sorted walkable field rows for one union case.
+type unionCaseKey struct {
+	union string
+	tag   string
+}
+
+var (
+	kindSeedFields         map[string][]idl.Field
+	recordSeedFields       map[string][]idl.Field
+	unionCaseSeedFields    map[unionCaseKey][]idl.Field
+	nodeEnvelopeSeedFields []idl.Field
+)
+
+func init() {
+	kindSeedFields = make(map[string][]idl.Field, len(idl.Kinds))
+	for _, k := range idl.Kinds {
+		if rows := preSortedSeedFields(k.Fields); len(rows) > 0 {
+			kindSeedFields[k.Tag] = rows
+		}
 	}
-	seedWalkFields(n.Kind.Fields, rows, nil, seeds)
-	seedWalkFields(n.Extras, idl.NodeFields, nil, seeds)
+	recordSeedFields = make(map[string][]idl.Field, len(idl.Records))
+	for _, r := range idl.Records {
+		if rows := preSortedSeedFields(r.Fields); len(rows) > 0 {
+			recordSeedFields[r.Name] = rows
+		}
+	}
+	unionCaseSeedFields = make(map[unionCaseKey][]idl.Field, len(idl.Unions)*4)
+	for _, u := range idl.Unions {
+		for _, c := range u.Cases {
+			if rows := preSortedSeedFields(c.Fields); len(rows) > 0 {
+				unionCaseSeedFields[unionCaseKey{u.Name, c.Tag}] = rows
+			}
+		}
+	}
+	nodeEnvelopeSeedFields = preSortedSeedFields(idl.NodeFields)
+}
+
+// canCarrySeed reports whether an IDL type can reach a Node or a Binding.
+// Pure scalar, enum, closure and untyped json fields never carry declarations,
+// so dropping them once at init avoids probing them on every object.
+func canCarrySeed(t idl.Type) bool {
+	switch t.Kind {
+	case idl.TNode, idl.TVar, idl.TRecord, idl.TUnion:
+		return true
+	case idl.THosted:
+		return t.Elem == nil || canCarrySeed(*t.Elem)
+	case idl.TList, idl.TMap:
+		return t.Elem != nil && canCarrySeed(*t.Elem)
+	}
+	return false
+}
+
+func preSortedSeedFields(fields []idl.Field) []idl.Field {
+	var rows []idl.Field
+	for _, f := range fields {
+		if canCarrySeed(f.Type) {
+			rows = append(rows, f)
+		}
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		return rows[i].Name < rows[j].Name
+	})
+	return rows
+}
+
+// seedWalkNode types a node by its kind's pre-sorted walkable rows and its envelope's.
+func seedWalkNode(n wire.Node, seeds *map[string]wire.Value) {
+	seedWalkFields(n.Kind.Fields, kindSeedFields[n.Kind.Tag], nil, seeds)
+	seedWalkFields(n.Extras, nodeEnvelopeSeedFields, nil, seeds)
 }
 
 // seedWalkFields walks an object's members, each at the type its row declares
@@ -124,10 +185,18 @@ func seedWalkNode(n wire.Node, seeds *map[string]wire.Value) {
 // map iteration — Go randomises the latter, and a rule that decided which of
 // two conflicting declarations wins by hash seed would be deterministic in
 // name only. Array order is the wire's own and is honoured as it stands.
+//
+// rows is pre-filtered to seed-capable fields and pre-sorted by Name at init,
+// so probing fields[row.Name] in row order visits the exact same intersection
+// in the exact same ordinal order with zero per-object slice allocations or sorts.
 func seedWalkFields(fields map[string]wire.Value, rows []idl.Field, arg *idl.Type, seeds *map[string]wire.Value) {
-	for _, name := range sortedNames(fields) {
-		if row, ok := fieldRow(rows, name); ok {
-			seedWalkTyped(fields[name], bindVar(row.Type, arg), seeds)
+	if len(fields) == 0 || len(rows) == 0 {
+		return
+	}
+	for i := range rows {
+		row := &rows[i]
+		if val, ok := fields[row.Name]; ok {
+			seedWalkTyped(val, bindVar(row.Type, arg), seeds)
 		}
 	}
 }
@@ -172,21 +241,11 @@ func seedWalkTyped(v wire.Value, t idl.Type, seeds *map[string]wire.Value) {
 		}
 	case idl.TRecord:
 		if obj, ok := v.(wire.Obj); ok {
-			if r, found := idl.RecordByName(t.Name); found {
-				seedWalkFields(obj.Fields, r.Fields, nil, seeds)
-			}
+			seedWalkFields(obj.Fields, recordSeedFields[t.Name], nil, seeds)
 		}
 	case idl.TUnion:
 		obj, ok := v.(wire.Obj)
 		if !ok {
-			return
-		}
-		u, found := idl.UnionByName(t.Name)
-		if !found {
-			return
-		}
-		c, found := u.Case(obj.Tag)
-		if !found {
 			return
 		}
 		var arg *idl.Type
@@ -200,7 +259,7 @@ func seedWalkTyped(v wire.Value, t idl.Type, seeds *map[string]wire.Value) {
 			seedWalkState(obj, *arg, seeds)
 			return
 		}
-		seedWalkFields(obj.Fields, c.Fields, arg, seeds)
+		seedWalkFields(obj.Fields, unionCaseSeedFields[unionCaseKey{t.Name, obj.Tag}], arg, seeds)
 	}
 }
 
@@ -289,9 +348,21 @@ func readDefault(slot idl.TypeKind, v wire.Value) (wire.Value, bool) {
 	}
 }
 
+func hasTypeVar(t idl.Type) bool {
+	if t.Kind == idl.TVar {
+		return true
+	}
+	for _, a := range t.Args {
+		if hasTypeVar(a) {
+			return true
+		}
+	}
+	return t.Elem != nil && hasTypeVar(*t.Elem)
+}
+
 // bindVar replaces a union's type variable in t with arg.
 func bindVar(t idl.Type, arg *idl.Type) idl.Type {
-	if arg == nil {
+	if arg == nil || !hasTypeVar(t) {
 		return t
 	}
 	if t.Kind == idl.TVar {
@@ -309,15 +380,6 @@ func bindVar(t idl.Type, arg *idl.Type) idl.Type {
 		t.Elem = &elem
 	}
 	return t
-}
-
-func fieldRow(rows []idl.Field, name string) (idl.Field, bool) {
-	for _, f := range rows {
-		if f.Name == name {
-			return f, true
-		}
-	}
-	return idl.Field{}, false
 }
 
 func sortedNames(fields map[string]wire.Value) []string {

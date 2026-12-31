@@ -414,58 +414,58 @@ func withTooltipDescribedBy(hintID string, attrs []attr) []attr {
 	return append(append([]attr(nil), attrs...), attr{"aria-describedby", hintID})
 }
 
-// renderNode emits the node wrapper <div> plus the kind body — and, when the
-// node is marked as an island, the boundary wrapper around it (whose children
-// are exactly this node's static HTML, so client hydration is mismatch-free).
+// renderNode emits a single node to an HTML string (convenience wrapper over
+// renderNodeInto for islands and rare fallback arms).
 func (r *renderer) renderNode(node wire.Node) string {
+	var sb strings.Builder
+	sb.Grow(4096)
+	r.renderNodeInto(&sb, node)
+	return sb.String()
+}
+
+// renderNodeInto streams the node wrapper <div> plus the kind body into sb —
+// and, when the node is marked as an island, the boundary wrapper around it
+// (whose children are exactly this node's static HTML, so client hydration is
+// mismatch-free).
+func (r *renderer) renderNodeInto(sb *strings.Builder, node wire.Node) {
 	rawID := node.ID
 	if r.idPrefix != "" && rawID != "" {
 		node.ID = r.idPrefix + "." + rawID
 	}
 	nextDepth := r.depth + 1
 	if nextDepth > wire.MaxNodeDepth {
-		return element("div", []attr{
+		writeTextElement(sb, "div", []attr{
 			{"id", node.ID},
 			{"data-fuaran-node-id", node.ID},
 			{"data-fuaran-depth-exceeded", strconv.Itoa(wire.MaxNodeDepth)},
 			{"class", "fuaran-depth-exceeded"},
 			{"role", "note"},
-		}, escapeText("[subtree omitted: nesting exceeds the wire limit MaxDepth = "+strconv.Itoa(wire.MaxNodeDepth)+"]"))
+		}, "[subtree omitted: nesting exceeds the wire limit MaxDepth = "+strconv.Itoa(wire.MaxNodeDepth)+"]")
+		return
 	}
 	if len(r.expanding) > 0 {
 		r.expandedNodes++
 		if r.expandedNodes > wire.MaxNodes {
-			return element("div", []attr{
+			writeTextElement(sb, "div", []attr{
 				{"id", node.ID},
 				{"data-fuaran-node-id", node.ID},
 				{"data-fuaran-fragment-budget", "exceeded"},
 				{"class", "fuaran-depth-exceeded"},
 				{"role", "note"},
-			}, escapeText("[subtree omitted: expanded fragment budget exceeds MaxNodes = "+strconv.Itoa(wire.MaxNodes)+"]"))
+			}, "[subtree omitted: expanded fragment budget exceeds MaxNodes = "+strconv.Itoa(wire.MaxNodes)+"]")
+			return
 		}
 	}
 	prevDepth := r.depth
 	r.depth = nextDepth
 	defer func() { r.depth = prevDepth }()
 
-	// Phase 1535 — CONDITIONAL PRESENCE, before anything else is computed. A
-	// resolved false on the envelope's `visible` predicate emits NOTHING: no
-	// element, no placeholder, no aria-hidden, nothing in the layout and nothing
-	// in the accessibility tree. Absent, unresolved and errored predicates all
-	// render.
-	//
-	// The guard sits on this one function rather than at every call site that
-	// produces a child, so a kind added tomorrow inherits it without anyone
-	// remembering to.
+	// Phase 1535 — CONDITIONAL PRESENCE, before anything else is computed.
 	if !r.nodeVisible(node) {
-		return ""
+		return
 	}
 
-	// Phase 1112 — the node-level tooltip trait. An EMPTY resolved hint emits
-	// NOTHING at all: no hint element, no aria-describedby, no focus stop. A
-	// declared hint that says nothing is markup that reveals an empty box on
-	// hover, and advertising a description that is not there is worse than
-	// silence (§3.6's obligation 5).
+	// Phase 1112 — the node-level tooltip trait.
 	tooltipText := ""
 	if raw, ok := node.Extras["tooltip"]; ok {
 		if t := strings.TrimSpace(r.text(raw)); t != "" {
@@ -477,39 +477,49 @@ func (r *renderer) renderNode(node wire.Node) string {
 	if tooltipText != "" {
 		className += " fuaran-has-tooltip"
 	}
+
+	islandID, isIsland := r.islands[node.ID]
+	if isIsland {
+		sb.WriteString(`<div class="fuaran-island" data-fuaran-island="`)
+		writeEscapedAttr(sb, islandID)
+		sb.WriteString(`">`)
+	}
+
+	dir := declaredDirection(styleOf(node))
+	_, hasA11y := node.Extras["accessibility"].(wire.Obj)
+
+	// Fast path: ordinary nodes without direction, accessibility, or tooltip write
+	// their wrapper tag directly into sb with zero []attr slice allocation.
+	if dir == "" && !hasA11y && tooltipText == "" {
+		sb.WriteString(`<div id="`)
+		writeEscapedAttr(sb, node.ID)
+		sb.WriteString(`" data-fuaran-node-id="`)
+		writeEscapedAttr(sb, node.ID)
+		sb.WriteString(`" class="`)
+		writeEscapedAttr(sb, className)
+		sb.WriteString(`">`)
+		r.renderKindInto(sb, node, nil)
+		sb.WriteString("</div>")
+		if isIsland {
+			sb.WriteString("</div>")
+		}
+		return
+	}
+
 	attrs := []attr{
 		{"id", node.ID},
 		{"data-fuaran-node-id", node.ID},
 		{"class", className},
 	}
-	// WIRE_FORMAT.md §3.1 — the DECLARED direction rides the wrapper, first
-	// among the attributes that follow `class`. Two obligations, one emission:
-	// the `dir` attribute states which way the run reads, and the
-	// `fuaran-dir-*` class nodeClassName appends carries the isolation
-	// (`unicode-bidi: isolate`) that keeps it from reordering its neighbours.
-	// A DECLARATION WINS over any inherited or heuristic direction, which is
-	// what emitting `dir` on the node itself achieves.
-	//
-	// `auto` emits nothing — see declaredDirection. Before Phase 1653 this host
-	// emitted nothing for ANY direction: the slot decoded, round-tripped and
-	// changed no markup, so an RTL document rendered left-to-right on a host
-	// that reported full codec conformance for it.
-	if d := declaredDirection(styleOf(node)); d != "" {
-		attrs = append(attrs, attr{"dir", d})
+	if dir != "" {
+		attrs = append(attrs, attr{"dir", dir})
 	}
-	// Route the projection: a kind whose body IS the node's semantic element
-	// takes the a11y attributes onto that element; every other kind carries
-	// them on the wrapper, as before. The wrapper keeps the node's address
-	// (data-fuaran-node-id) either way.
 	var semanticAttrs []attr
 	if forwardsToSemanticElement(node) {
 		semanticAttrs = r.a11yAttrs(node)
 	} else {
 		attrs = append(attrs, r.a11yAttrs(node)...)
 	}
-	// Route the hint's description and, where the wrapper is the described
-	// element, its focus stop. The two travel together by construction — see
-	// tooltipRidesSemanticElement.
 	if tooltipText != "" {
 		hintID := tooltipHintID(node.ID)
 		if tooltipRidesSemanticElement(node) {
@@ -518,142 +528,182 @@ func (r *renderer) renderNode(node wire.Node) string {
 			attrs = append(withTooltipDescribedBy(hintID, attrs), attr{"tabindex", "0"})
 		}
 	}
-	body := r.renderKind(node, semanticAttrs)
+	writeOpenTag(sb, "div", attrs)
+	r.renderKindInto(sb, node, semanticAttrs)
 	if tooltipText != "" {
-		// The hint is a SIBLING of the body inside the wrapper, which is what
-		// makes it HOVERABLE: the pointer moving from the node onto the hint
-		// never leaves the wrapper, so the `:hover` that revealed it still holds
-		// (WCAG 1.4.13). Placed AFTER the body so the reading order is
-		// thing-then-description. No script participates in any of this.
-		body += textElement("span", []attr{
+		writeTextElement(sb, "span", []attr{
 			{"id", tooltipHintID(node.ID)},
 			{"class", "fuaran-tooltip"},
 			{"role", "tooltip"},
 		}, tooltipText)
 	}
-	rendered := element("div", attrs, body)
-	if islandID, ok := r.islands[node.ID]; ok {
-		return element("div", []attr{
-			{"class", "fuaran-island"},
-			{"data-fuaran-island", islandID},
-		}, rendered)
+	sb.WriteString("</div>")
+	if isIsland {
+		sb.WriteString("</div>")
 	}
-	return rendered
 }
 
-// renderKind dispatches on the kind tag. semanticAttrs carries the node's a11y
-// projection for the kinds that emit it on their own semantic element (Link /
-// Button / Image); it is nil for every other kind.
-func (r *renderer) renderKind(node wire.Node, semanticAttrs []attr) string {
+// renderKindInto dispatches on the kind tag and streams markup directly into sb.
+// semanticAttrs carries the node's a11y projection for the kinds that emit it
+// on their own semantic element (Link / Button / Image / Media / Embed); it is
+// nil for every other kind.
+func (r *renderer) renderKindInto(sb *strings.Builder, node wire.Node, semanticAttrs []attr) {
 	fields := node.Kind.Fields
 	switch node.Kind.Tag {
 	case "Box":
-		return r.box(node, fields)
+		r.boxInto(sb, node, fields)
+		return
 	case "SplitPanel":
-		return r.splitPanel(fields)
+		r.splitPanelInto(sb, fields)
+		return
 	case "Tabs":
-		return r.tabs(node, fields)
+		r.tabsInto(sb, node, fields)
+		return
 	case "SummaryList":
-		return r.summaryList(fields)
+		r.summaryListInto(sb, fields)
+		return
 	case "Disclosure":
-		return r.disclosure(fields)
+		r.disclosureInto(sb, fields)
+		return
 	case "Stepper":
-		return r.stepper(fields)
+		r.stepperInto(sb, fields)
+		return
 	case "Modal":
-		return r.modal(fields)
+		r.modalInto(sb, fields)
+		return
 	case "ScrollArea":
-		return r.scrollArea(fields)
+		r.scrollAreaInto(sb, fields)
+		return
 	case "Heading":
-		return r.heading(node, fields)
+		sb.WriteString(r.heading(node, fields))
+		return
 	case "Markdown":
-		return r.markdown(fields)
+		sb.WriteString(r.markdown(fields))
+		return
 	case "Text":
-		return r.plainText(fields)
+		sb.WriteString(r.plainText(fields))
+		return
 	case "Metric":
-		return r.metric(node, fields)
+		sb.WriteString(r.metric(node, fields))
+		return
 	case "Fact":
-		return r.fact(node, fields)
+		sb.WriteString(r.fact(node, fields))
+		return
 	case "Badge":
-		return r.badge(node, fields)
+		sb.WriteString(r.badge(node, fields))
+		return
 	case "Callout":
-		return r.callout(node, fields)
+		sb.WriteString(r.callout(node, fields))
+		return
 	case "Progress":
-		return r.progress(node, fields)
+		sb.WriteString(r.progress(node, fields))
+		return
 	case "Skeleton":
-		return r.skeleton(fields)
+		sb.WriteString(r.skeleton(fields))
+		return
 	case "Icon":
-		return renderIcon(node, fields)
+		sb.WriteString(renderIcon(node, fields))
+		return
 	case "Divider":
-		return r.divider(fields)
+		sb.WriteString(r.divider(fields))
+		return
 	case "Sparkline":
-		return r.sparkline(fields)
+		sb.WriteString(r.sparkline(fields))
+		return
 	case "LabelValueRow":
-		return r.labelValueRow(node, fields)
+		sb.WriteString(r.labelValueRow(node, fields))
+		return
 	case "Link":
-		return r.link(fields, semanticAttrs)
+		sb.WriteString(r.link(fields, semanticAttrs))
+		return
 	case "Image":
-		return r.image(fields, semanticAttrs)
+		sb.WriteString(r.image(fields, semanticAttrs))
+		return
 	case "Media":
-		return r.media(fields, semanticAttrs)
+		sb.WriteString(r.media(fields, semanticAttrs))
+		return
 	case "Embed":
-		return r.embed(fields, semanticAttrs)
+		sb.WriteString(r.embed(fields, semanticAttrs))
+		return
 	case "Tree":
-		return r.tree(fields)
+		sb.WriteString(r.tree(fields))
+		return
 	case "List":
-		return r.list(fields)
+		sb.WriteString(r.list(fields))
+		return
 	case "Toast":
-		return r.toast(node, fields)
+		sb.WriteString(r.toast(node, fields))
+		return
 	case "CodeBlock":
-		return r.codeBlock(fields)
+		sb.WriteString(r.codeBlock(fields))
+		return
 	case "Math":
-		return r.math(fields)
+		sb.WriteString(r.math(fields))
+		return
 	case "Drawing":
-		return r.drawing(fields)
+		sb.WriteString(r.drawing(fields))
+		return
 	case "Button":
-		return r.button(node, fields, semanticAttrs)
+		sb.WriteString(r.button(node, fields, semanticAttrs))
+		return
 	case "Toggle":
-		return r.toggleControl(fields)
+		sb.WriteString(r.toggleControl(fields))
+		return
 	case "Select":
-		return r.selectControl(fields)
+		sb.WriteString(r.selectControl(fields))
+		return
 	case "Form":
-		return r.form(fields)
+		sb.WriteString(r.form(fields))
+		return
 	case "Filters":
-		return element("div", []attr{{"class", "fuaran-filters"}}, "")
+		sb.WriteString(`<div class="fuaran-filters"></div>`)
+		return
 	case "FileUpload":
-		return r.fileUpload(fields)
+		sb.WriteString(r.fileUpload(fields))
+		return
 	case "DataGrid":
-		return r.dataGrid(fields)
+		r.dataGridInto(sb, fields)
+		return
 	case "Chart":
-		return r.chart(fields)
+		sb.WriteString(r.chart(fields))
+		return
 	case "Map":
-		return r.mapVis(node, fields)
+		sb.WriteString(r.mapVis(node, fields))
+		return
 	case "ErrorBoundary":
 		if child, ok := asNode(fields["child"]); ok {
-			return r.renderNode(child)
+			r.renderNodeInto(sb, child)
 		}
-		return ""
+		return
 	case "Switch":
-		return r.switchKind(fields)
+		r.switchKindInto(sb, fields)
+		return
 	case "FragmentDecl":
-		return "" // zero-paint — the decl is a template, not visible output.
+		return // zero-paint — the decl is a template, not visible output.
 	case "FragmentRef":
-		return r.fragmentRef(node.ID, fields)
+		r.fragmentRefInto(sb, node.ID, fields)
+		return
 	case "Custom":
-		return r.custom(fields)
+		sb.WriteString(r.custom(fields))
+		return
 	}
 	// Recognised-but-unhandled kind: render any children so the subtree is
 	// never silently dropped (the wrapper already carries the kind class).
-	return r.childrenHTML(fields)
+	r.childrenInto(sb, fields)
 }
 
 // ── Layouts ─────────────────────────────────────────────────────────────────
 
-func (r *renderer) childrenHTML(fields map[string]wire.Value) string {
-	var sb strings.Builder
-	for _, c := range childNodesOf(fields) {
-		sb.WriteString(r.renderNode(c))
+func (r *renderer) childrenInto(sb *strings.Builder, fields map[string]wire.Value) {
+	arr, ok := fields["children"].(wire.Arr)
+	if !ok {
+		return
 	}
-	return sb.String()
+	for _, item := range arr {
+		if n, ok := asNode(item); ok {
+			r.renderNodeInto(sb, n)
+		}
+	}
 }
 
 // box is the unified container: role + layout mode drive the emitted element
@@ -686,13 +736,10 @@ func printBreakClasses(fields map[string]wire.Value) string {
 	return out
 }
 
-func (r *renderer) box(_ wire.Node, fields map[string]wire.Value) string {
+func (r *renderer) boxInto(sb *strings.Builder, _ wire.Node, fields map[string]wire.Value) {
 	role, _ := fields["role"].(wire.Str)
 	roleTag, roleClass := boxRoleTagAndClass(string(role))
 	layout, _ := fields["layout"].(wire.Obj)
-	// Appended to whichever element this box becomes, on EVERY branch: the
-	// declaration is about THIS container, and a branch that dropped it would
-	// honour the document on some layouts and not on others.
 	brk := printBreakClasses(fields)
 
 	var layoutClass string
@@ -704,8 +751,6 @@ func (r *renderer) box(_ wire.Node, fields map[string]wire.Value) string {
 		layoutClass = "fuaran-layout-dashboard"
 	case "Grid":
 		template := ""
-		// Phase 3206 - the narrow-screen rules cannot read the template, so the
-		// grid states whether it was declared, or comes from a count of one.
 		fact := ""
 		if t, ok := layout.Fields["templateColumns"].(wire.Str); ok {
 			template = string(t)
@@ -760,20 +805,24 @@ func (r *renderer) box(_ wire.Node, fields map[string]wire.Value) string {
 	keyAttrs := boxKeyBindingAttrs(fields["keyBindings"])
 
 	if heading, ok := fields["heading"]; ok {
-		header := textElement("header", []attr{{"class", "fuaran-card-heading"}}, r.text(heading))
-		bodyAttrs := []attr{{"class", "fuaran-card-body " + layoutClass}}
-		if inlineStyle != "" {
-			bodyAttrs = append(bodyAttrs, attr{"style", inlineStyle})
-		}
-		bodyAttrs = append(bodyAttrs, extraAttrs...)
-		body := element("div", bodyAttrs, r.childrenHTML(fields))
 		outerAttrs := []attr{{"class", roleClass + brk}}
 		if themeStyle != "" {
 			outerAttrs = append(outerAttrs, attr{"style", themeStyle})
 		}
 		outerAttrs = append(outerAttrs, themeAttrs...)
 		outerAttrs = append(outerAttrs, keyAttrs...)
-		return element(roleTag, outerAttrs, header+body)
+		writeOpenTag(sb, roleTag, outerAttrs)
+		writeTextElement(sb, "header", []attr{{"class", "fuaran-card-heading"}}, r.text(heading))
+		bodyAttrs := []attr{{"class", "fuaran-card-body " + layoutClass}}
+		if inlineStyle != "" {
+			bodyAttrs = append(bodyAttrs, attr{"style", inlineStyle})
+		}
+		bodyAttrs = append(bodyAttrs, extraAttrs...)
+		writeOpenTag(sb, "div", bodyAttrs)
+		r.childrenInto(sb, fields)
+		sb.WriteString("</div>")
+		writeCloseTag(sb, roleTag)
+		return
 	}
 
 	combinedStyle := inlineStyle
@@ -791,7 +840,9 @@ func (r *renderer) box(_ wire.Node, fields map[string]wire.Value) string {
 	attrs = append(attrs, extraAttrs...)
 	attrs = append(attrs, themeAttrs...)
 	attrs = append(attrs, keyAttrs...)
-	return element(roleTag, attrs, r.childrenHTML(fields))
+	writeOpenTag(sb, roleTag, attrs)
+	r.childrenInto(sb, fields)
+	writeCloseTag(sb, roleTag)
 }
 
 // flexWeight renders a pane weight with six decimal places (host parity).
@@ -799,29 +850,30 @@ func flexWeight(w float64) string {
 	return strconv.FormatFloat(w, 'f', 6, 64)
 }
 
-func (r *renderer) splitPanel(fields map[string]wire.Value) string {
+func (r *renderer) splitPanelInto(sb *strings.Builder, fields map[string]wire.Value) {
 	leftW := 0.5
 	if w, ok := numericValue(fields["weight"]); ok {
 		leftW = max(0.0, min(1.0, w))
 	}
 	rightW := 1.0 - leftW
 	children := childNodesOf(fields)
-	var left, right string
-	if len(children) > 0 {
-		left = r.renderNode(children[0])
-	}
-	for _, c := range children[min(1, len(children)):] {
-		right += r.renderNode(c)
-	}
-	leftHTML := element("div", []attr{
+	sb.WriteString(`<div class="fuaran-layout-split-panel">`)
+	writeOpenTag(sb, "div", []attr{
 		{"class", "fuaran-split-pane fuaran-split-pane-left"},
 		{"style", "flex:" + flexWeight(leftW) + " 1 0"},
-	}, left)
-	rightHTML := element("div", []attr{
+	})
+	if len(children) > 0 {
+		r.renderNodeInto(sb, children[0])
+	}
+	sb.WriteString("</div>")
+	writeOpenTag(sb, "div", []attr{
 		{"class", "fuaran-split-pane fuaran-split-pane-right"},
 		{"style", "flex:" + flexWeight(rightW) + " 1 0"},
-	}, right)
-	return element("div", []attr{{"class", "fuaran-layout-split-panel"}}, leftHTML+rightHTML)
+	})
+	for _, c := range children[min(1, len(children)):] {
+		r.renderNodeInto(sb, c)
+	}
+	sb.WriteString("</div></div>")
 }
 
 // tabLabel: a Box with a heading names its tab.
@@ -834,7 +886,7 @@ func (r *renderer) tabLabel(child wire.Node) string {
 	return child.ID
 }
 
-func (r *renderer) tabs(node wire.Node, fields map[string]wire.Value) string {
+func (r *renderer) tabsInto(sb *strings.Builder, node wire.Node, fields map[string]wire.Value) {
 	children := childNodesOf(fields)
 	vertical := false
 	if o, ok := fields["orientation"].(wire.Str); ok && o == "Vertical" {
@@ -852,7 +904,12 @@ func (r *renderer) tabs(node wire.Node, fields map[string]wire.Value) string {
 	}
 	activeIndex = max(0, min(activeIndex, max(0, len(children)-1)))
 
-	var tabs strings.Builder
+	writeOpenTag(sb, "div", []attr{{"class", "fuaran-layout-tabs " + orientationClass}})
+	writeOpenTag(sb, "div", []attr{
+		{"class", "fuaran-tabs-bar"},
+		{"role", "tablist"},
+		{"aria-orientation", ariaOrientation},
+	})
 	for i, child := range children {
 		isActive := i == activeIndex
 		cls := "fuaran-tab"
@@ -861,43 +918,44 @@ func (r *renderer) tabs(node wire.Node, fields map[string]wire.Value) string {
 			cls += " fuaran-tab-active"
 			selected = "true"
 		}
-		tabs.WriteString(element("button", []attr{
-			{"id", node.ID + "-tab-" + strconv.Itoa(i)},
+		idxStr := strconv.Itoa(i)
+		writeOpenTag(sb, "button", []attr{
+			{"id", node.ID + "-tab-" + idxStr},
 			{"class", cls},
 			{"role", "tab"},
 			{"aria-selected", selected},
-			{"aria-controls", node.ID + "-panel-" + strconv.Itoa(i)},
-			{"data-tab-index", strconv.Itoa(i)},
-		}, element("span", []attr{{"class", "fuaran-tab-label"}}, escapeText(r.tabLabel(child)))))
+			{"aria-controls", node.ID + "-panel-" + idxStr},
+			{"data-tab-index", idxStr},
+		})
+		writeTextElement(sb, "span", []attr{{"class", "fuaran-tab-label"}}, r.tabLabel(child))
+		sb.WriteString("</button>")
 	}
-	bar := element("div", []attr{
-		{"class", "fuaran-tabs-bar"},
-		{"role", "tablist"},
-		{"aria-orientation", ariaOrientation},
-	}, tabs.String())
-	panel := ""
+	sb.WriteString(`</div><div class="fuaran-tabs-panels">`)
 	if len(children) > 0 {
-		panel = element("div", []attr{
-			{"id", node.ID + "-panel-" + strconv.Itoa(activeIndex)},
+		activeStr := strconv.Itoa(activeIndex)
+		writeOpenTag(sb, "div", []attr{
+			{"id", node.ID + "-panel-" + activeStr},
 			{"role", "tabpanel"},
-			{"aria-labelledby", node.ID + "-tab-" + strconv.Itoa(activeIndex)},
+			{"aria-labelledby", node.ID + "-tab-" + activeStr},
 			{"class", "fuaran-tabs-panel"},
-		}, r.renderNode(children[activeIndex]))
+		})
+		r.renderNodeInto(sb, children[activeIndex])
+		sb.WriteString("</div>")
 	}
-	panels := element("div", []attr{{"class", "fuaran-tabs-panels"}}, panel)
-	return element("div", []attr{{"class", "fuaran-layout-tabs " + orientationClass}}, bar+panels)
+	sb.WriteString("</div></div>")
 }
 
-func (r *renderer) summaryList(fields map[string]wire.Value) string {
-	header := ""
+func (r *renderer) summaryListInto(sb *strings.Builder, fields map[string]wire.Value) {
+	sb.WriteString(`<section class="fuaran-layout-summary-list">`)
 	if heading, ok := fields["heading"]; ok {
-		header = textElement("header", []attr{{"class", "fuaran-summary-list-heading"}}, r.text(heading))
+		writeTextElement(sb, "header", []attr{{"class", "fuaran-summary-list-heading"}}, r.text(heading))
 	}
-	body := element("div", []attr{{"class", "fuaran-summary-list-body"}}, r.childrenHTML(fields))
-	return element("section", []attr{{"class", "fuaran-layout-summary-list"}}, header+body)
+	sb.WriteString(`<div class="fuaran-summary-list-body">`)
+	r.childrenInto(sb, fields)
+	sb.WriteString("</div></section>")
 }
 
-func (r *renderer) disclosure(fields map[string]wire.Value) string {
+func (r *renderer) disclosureInto(sb *strings.Builder, fields map[string]wire.Value) {
 	isOpen := false
 	if resolved, ok := r.resolve(fields["open"]).(wire.Bool); ok {
 		isOpen = bool(resolved)
@@ -908,99 +966,88 @@ func (r *renderer) disclosure(fields map[string]wire.Value) string {
 	if isOpen {
 		attrs = append(attrs, attr{"open", ""})
 	}
-	summary := textElement("summary", []attr{{"class", "fuaran-disclosure-summary"}}, r.text(fields["heading"]))
-	body := element("div", []attr{{"class", "fuaran-disclosure-body"}}, r.childrenHTML(fields))
-	return element("details", attrs, summary+body)
+	writeOpenTag(sb, "details", attrs)
+	writeTextElement(sb, "summary", []attr{{"class", "fuaran-disclosure-summary"}}, r.text(fields["heading"]))
+	sb.WriteString(`<div class="fuaran-disclosure-body">`)
+	r.childrenInto(sb, fields)
+	sb.WriteString("</div></details>")
 }
 
-func (r *renderer) stepper(fields map[string]wire.Value) string {
+func (r *renderer) stepperInto(sb *strings.Builder, fields map[string]wire.Value) {
 	children := childNodesOf(fields)
 	activeIndex := 0
 	if v, ok := r.resolve(fields["activeStep"]).(wire.Int); ok {
 		activeIndex = int(v)
 	}
-	var steps strings.Builder
+	sb.WriteString(`<div class="fuaran-layout-stepper"><ol class="fuaran-stepper-numbers">`)
 	for i := range children {
 		cls := "fuaran-stepper-step"
 		if i == activeIndex {
 			cls += " fuaran-stepper-step-active"
 		}
-		steps.WriteString(element("li", []attr{
+		writeOpenTag(sb, "li", []attr{
 			{"class", cls},
 			{"data-step-index", strconv.Itoa(i)},
-		}, escapeText(strconv.Itoa(i+1))))
+		})
+		sb.WriteString(strconv.Itoa(i + 1))
+		sb.WriteString("</li>")
 	}
-	numbers := element("ol", []attr{{"class", "fuaran-stepper-numbers"}}, steps.String())
-	body := ""
+	sb.WriteString(`</ol><div class="fuaran-stepper-body">`)
 	if activeIndex >= 0 && activeIndex < len(children) {
-		body = r.renderNode(children[activeIndex])
+		r.renderNodeInto(sb, children[activeIndex])
 	}
-	bodyHTML := element("div", []attr{{"class", "fuaran-stepper-body"}}, body)
-	return element("div", []attr{{"class", "fuaran-layout-stepper"}}, numbers+bodyHTML)
+	sb.WriteString("</div></div>")
 }
 
-// modal: the overlay render-fidelity contract's server half — the overlay is
+// modalInto: the overlay render-fidelity contract's server half — the overlay is
 // ALWAYS emitted (no portal), positioned + z-indexed by CSS; closed = the
 // hidden attribute. role="dialog" + aria-modal, byte-identical structure to
 // the client renderer so hydration finds the DOM it expects.
-func (r *renderer) modal(fields map[string]wire.Value) string {
+func (r *renderer) modalInto(sb *strings.Builder, fields map[string]wire.Value) {
 	isOpen := false
 	if v, ok := r.resolve(fields["open"]).(wire.Bool); ok {
 		isOpen = bool(v)
 	}
-	// Every emitted class name is a LITERAL at its call site, never composed
-	// from a family prefix — the class-vocabulary parity lock reads the
-	// reference source for those literals, and a composed name is invisible to
-	// it.
-	surface := func(headingClass, dismissClass, bodyClass string) string {
-		var parts strings.Builder
+	writeSurface := func(headingClass, dismissClass, bodyClass string) {
 		if heading, ok := fields["heading"]; ok {
-			parts.WriteString(textElement("h2", []attr{{"class", headingClass}}, r.text(heading)))
+			writeTextElement(sb, "h2", []attr{{"class", headingClass}}, r.text(heading))
 		}
 		if d, ok := fields["dismissable"].(wire.Bool); ok && bool(d) {
-			parts.WriteString(textElement("button", []attr{
+			writeTextElement(sb, "button", []attr{
 				{"class", dismissClass}, {"type", "button"}, {"aria-label", "Close"},
-			}, "×"))
+			}, "×")
 		}
-		parts.WriteString(element("div", []attr{{"class", bodyClass}}, r.childrenHTML(fields)))
-		return parts.String()
+		writeOpenTag(sb, "div", []attr{{"class", bodyClass}})
+		r.childrenInto(sb, fields)
+		sb.WriteString("</div>")
 	}
 
-	// Phase 1119 — the SSR floor for a `Popover`, and the honest one. A
-	// no-script host cannot measure an anchor, so it cannot place a surface
-	// against one: what it emits is the popover IN FLOW, at the position the
-	// node occupies in the document, with NO SCRIM and NO `aria-modal` — the
-	// page behind a popover is genuinely still there, and claiming otherwise
-	// would trap a screen-reader user in a surface nothing is blocking. An
-	// emitter that wants the static render to read correctly puts the popover
-	// node immediately after its anchor (§3.6.11).
 	if m, ok := fields["modality"].(wire.Str); ok && m == "Popover" {
 		attrs := []attr{{"class", "fuaran-popover"}}
 		if !isOpen {
 			attrs = append(attrs, attr{"hidden", ""})
 		}
-		// The anchor declaration RIDES the static render — it records that the
-		// id was read, and it is the hook a client control resolves on mount.
-		// Explicitly not coverage: nothing in a no-script host acts on it.
 		if a, ok := fields["anchor"].(wire.Str); ok {
 			attrs = append(attrs, attr{"data-fuaran-popover-anchor", string(a)})
 		}
-		return element("div", attrs, element("div", []attr{
-			{"class", "fuaran-popover-surface"}, {"role", "dialog"},
-		}, surface("fuaran-popover-heading", "fuaran-popover-dismiss", "fuaran-popover-body")))
+		writeOpenTag(sb, "div", attrs)
+		sb.WriteString(`<div class="fuaran-popover-surface" role="dialog">`)
+		writeSurface("fuaran-popover-heading", "fuaran-popover-dismiss", "fuaran-popover-body")
+		sb.WriteString("</div></div>")
+		return
 	}
 
-	dialog := element("div", []attr{
-		{"class", "fuaran-modal-dialog"}, {"role", "dialog"}, {"aria-modal", "true"},
-	}, surface("fuaran-modal-heading", "fuaran-modal-dismiss", "fuaran-modal-body"))
 	overlayAttrs := []attr{{"class", "fuaran-modal-overlay"}}
 	if !isOpen {
 		overlayAttrs = append(overlayAttrs, attr{"hidden", ""})
 	}
-	return element("div", overlayAttrs, dialog)
+	writeOpenTag(sb, "div", overlayAttrs)
+	sb.WriteString(`<div class="fuaran-modal-dialog" role="dialog" aria-modal="true">`)
+	writeSurface("fuaran-modal-heading", "fuaran-modal-dismiss", "fuaran-modal-body")
+	sb.WriteString("</div></div>")
 }
 
-func (r *renderer) scrollArea(fields map[string]wire.Value) string {
+func (r *renderer) scrollAreaInto(sb *strings.Builder, fields map[string]wire.Value) {
 	axis := "vertical"
 	if o, ok := fields["orientation"].(wire.Str); ok {
 		switch o {
@@ -1027,7 +1074,9 @@ func (r *renderer) scrollArea(fields map[string]wire.Value) string {
 	if len(styleParts) > 0 {
 		attrs = append(attrs, attr{"style", strings.Join(styleParts, ";")})
 	}
-	return element("div", attrs, r.childrenHTML(fields))
+	writeOpenTag(sb, "div", attrs)
+	r.childrenInto(sb, fields)
+	sb.WriteString("</div>")
 }
 
 // ── Displays ────────────────────────────────────────────────────────────────
@@ -2474,79 +2523,7 @@ func (r *renderer) fileUpload(fields map[string]wire.Value) string {
 
 // ── Visualisations ──────────────────────────────────────────────────────────
 
-func (r *renderer) staticTable(fields map[string]wire.Value) string {
-	var headerCells strings.Builder
-	rowActions, hasRowAction := fields["rowAction"].(wire.Arr)
-	if headers, ok := fields["headers"].(wire.Arr); ok {
-		for _, h := range headers {
-			headerCells.WriteString(textElement("th", []attr{{"class", "fuaran-table-header"}}, r.text(h)))
-		}
-	}
-	if hasRowAction {
-		headerCells.WriteString(textElement("th", []attr{{"class", "fuaran-table-header"}}, ""))
-	}
-	// Phase 2592 — the cited cells by coordinate (WIRE_FORMAT.md §3.6.33).
-	cited := map[[2]int64]wire.Obj{}
-	if citations, ok := fields["citations"].(wire.Arr); ok {
-		for _, c := range citations {
-			if citation, ok := c.(wire.Obj); ok {
-				row, _ := citation.Fields["row"].(wire.Int)
-				column, _ := citation.Fields["column"].(wire.Int)
-				cited[[2]int64{int64(row), int64(column)}] = citation
-			}
-		}
-	}
-	var bodyRows strings.Builder
-	if rows, ok := fields["rows"].(wire.Arr); ok {
-		for i, row := range rows {
-			rowArr, ok := row.(wire.Arr)
-			if !ok {
-				continue
-			}
-			var cells strings.Builder
-			for j, c := range rowArr {
-				citation, isCited := cited[[2]int64{int64(i), int64(j)}]
-				if !isCited {
-					cells.WriteString(textElement("td", []attr{{"class", "fuaran-table-cell"}}, r.text(c)))
-					continue
-				}
-				// The reference on the cell, a label as its first child.
-				reference, _ := citation.Fields["reference"].(wire.Str)
-				label := ""
-				if l, ok := citation.Fields["label"]; ok {
-					if text := r.text(l); text != "" {
-						label = textElement("span", []attr{{"class", "fuaran-cited-label"}}, text+" ")
-					}
-				}
-				cells.WriteString(element("td",
-					[]attr{{"class", "fuaran-table-cell"}, {"data-fact", string(reference)}},
-					label+escapeText(r.text(c))))
-			}
-			// Phase 2549 (D105) — optional trailing action button cell.
-			if hasRowAction && i < len(rowActions) {
-				if ra, ok := rowActions[i].(wire.Obj); ok {
-					btnAttrs := []attr{{"class", "fuaran-grid-cell-button"}, {"type", "button"}}
-					if act, ok := ra.Fields["action"].(wire.Obj); ok {
-						if t, _ := act.Fields["$type"].(wire.Str); string(t) == "CommitLocal" {
-							if nodeId, ok := act.Fields["nodeId"].(wire.Str); ok {
-								btnAttrs = append(btnAttrs, attr{"data-fuaran-commit", string(nodeId)})
-							}
-						}
-					}
-					btn := textElement("button", btnAttrs, r.text(ra.Fields["label"]))
-					cells.WriteString(element("td", []attr{{"class", "fuaran-table-cell"}}, btn))
-				}
-			}
-			bodyRows.WriteString(element("tr", []attr{{"class", "fuaran-table-row"}}, cells.String()))
-		}
-	}
-	thead := element("thead", nil, element("tr", nil, headerCells.String()))
-	tbody := element("tbody", nil, bodyRows.String())
-	// Phase 801 — the declared sort intent as data attributes, so a
-	// progressive-enhancement script honours it without re-parsing the wire.
-	// Emitted ONLY when declared (an undeclared table's bytes are unchanged), and
-	// in the same order as the F# / TS / Python server renderers so the
-	// parity-locked markup stays parity-locked.
+func (r *renderer) staticTableInto(sb *strings.Builder, fields map[string]wire.Value) {
 	attrs := []attr{{"class", "fuaran-table"}}
 	if sortable, ok := fields["sortable"].(wire.Bool); ok {
 		if bool(sortable) {
@@ -2563,7 +2540,85 @@ func (r *renderer) staticTable(fields map[string]wire.Value) string {
 			attrs = append(attrs, attr{"data-fuaran-sort-direction", string(direction)})
 		}
 	}
-	return element("table", attrs, thead+tbody)
+	writeOpenTag(sb, "table", attrs)
+	sb.WriteString("<thead><tr>")
+	rowActions, hasRowAction := fields["rowAction"].(wire.Arr)
+	if headers, ok := fields["headers"].(wire.Arr); ok {
+		for _, h := range headers {
+			sb.WriteString(`<th class="fuaran-table-header">`)
+			writeEscapedText(sb, r.text(h))
+			sb.WriteString("</th>")
+		}
+	}
+	if hasRowAction {
+		sb.WriteString(`<th class="fuaran-table-header"></th>`)
+	}
+	sb.WriteString("</tr></thead><tbody>")
+
+	var cited map[[2]int64]wire.Obj
+	if citations, ok := fields["citations"].(wire.Arr); ok && len(citations) > 0 {
+		cited = make(map[[2]int64]wire.Obj, len(citations))
+		for _, c := range citations {
+			if citation, ok := c.(wire.Obj); ok {
+				row, _ := citation.Fields["row"].(wire.Int)
+				column, _ := citation.Fields["column"].(wire.Int)
+				cited[[2]int64{int64(row), int64(column)}] = citation
+			}
+		}
+	}
+	if rows, ok := fields["rows"].(wire.Arr); ok {
+		for i, row := range rows {
+			rowArr, ok := row.(wire.Arr)
+			if !ok {
+				continue
+			}
+			sb.WriteString(`<tr class="fuaran-table-row">`)
+			for j, c := range rowArr {
+				var citation wire.Obj
+				isCited := false
+				if cited != nil {
+					citation, isCited = cited[[2]int64{int64(i), int64(j)}]
+				}
+				if !isCited {
+					sb.WriteString(`<td class="fuaran-table-cell">`)
+					writeEscapedText(sb, r.text(c))
+					sb.WriteString("</td>")
+					continue
+				}
+				reference, _ := citation.Fields["reference"].(wire.Str)
+				var labelText string
+				if l, ok := citation.Fields["label"]; ok {
+					labelText = r.text(l)
+				}
+				cellText := r.text(c)
+				writeOpenTag(sb, "td", []attr{{"class", "fuaran-table-cell"}, {"data-fact", string(reference)}})
+				if labelText != "" {
+					sb.WriteString(`<span class="fuaran-cited-label">`)
+					writeEscapedText(sb, labelText+" ")
+					sb.WriteString("</span>")
+				}
+				writeEscapedText(sb, cellText)
+				sb.WriteString("</td>")
+			}
+			if hasRowAction && i < len(rowActions) {
+				if ra, ok := rowActions[i].(wire.Obj); ok {
+					btnAttrs := []attr{{"class", "fuaran-grid-cell-button"}, {"type", "button"}}
+					if act, ok := ra.Fields["action"].(wire.Obj); ok {
+						if t, _ := act.Fields["$type"].(wire.Str); string(t) == "CommitLocal" {
+							if nodeId, ok := act.Fields["nodeId"].(wire.Str); ok {
+								btnAttrs = append(btnAttrs, attr{"data-fuaran-commit", string(nodeId)})
+							}
+						}
+					}
+					sb.WriteString(`<td class="fuaran-table-cell">`)
+					writeTextElement(sb, "button", btnAttrs, r.text(ra.Fields["label"]))
+					sb.WriteString("</td>")
+				}
+			}
+			sb.WriteString("</tr>")
+		}
+	}
+	sb.WriteString("</tbody></table>")
 }
 
 func seqLen(v wire.Value) int {
@@ -2635,35 +2690,39 @@ func gridCellText(column wire.Obj, row wire.Obj) string {
 //
 // Phase 1912 — the rows drawn are the window's. Where a window is in effect each
 // carries its aria-rowindex in the whole range, and the table its aria-rowcount.
-func boundGrid(columns []wire.Obj, hasRowAction bool, window presentedWindow) string {
-	var headerCells strings.Builder
-	for _, col := range columns {
-		headerCells.WriteString(textElement("th", []attr{{"class", "fuaran-grid-header"}}, strValue(col.Fields["label"])))
-	}
-	var bodyRows strings.Builder
-	for rowIndex, row := range window.rows {
-		var cells strings.Builder
-		for _, col := range columns {
-			cells.WriteString(element("td", []attr{{"class", "fuaran-grid-cell"}},
-				textElement("span", nil, gridCellText(col, row))))
-		}
-		// Phase 1701 - the row-action affordance marker (WIRE_FORMAT.md §3.6.24).
-		// This host wires no click, but the class states what the DOCUMENT
-		// declared, and the row it marks is the seed a hydrating client takes
-		// over: a marked row here is a row that is about to become clickable.
-		rowAttrs := []attr{{"class", "fuaran-grid-row" + gridRowInteractiveClass(hasRowAction)}}
-		if index, ok := window.rowIndex(rowIndex); ok {
-			rowAttrs = append(rowAttrs, attr{"aria-rowindex", strconv.Itoa(index)})
-		}
-		bodyRows.WriteString(element("tr", rowAttrs, cells.String()))
-	}
-	thead := element("thead", nil, element("tr", nil, headerCells.String()))
-	tbody := element("tbody", nil, bodyRows.String())
-	tableAttrs := []attr{{"class", "fuaran-grid"}}
+func boundGridInto(sb *strings.Builder, columns []wire.Obj, hasRowAction bool, window presentedWindow) {
+	sb.WriteString(`<table class="fuaran-grid"`)
 	if count, ok := window.rowCount(); ok {
-		tableAttrs = append(tableAttrs, attr{"aria-rowcount", strconv.Itoa(count)})
+		sb.WriteString(` aria-rowcount="`)
+		sb.WriteString(strconv.Itoa(count))
+		sb.WriteByte('"')
 	}
-	return element("table", tableAttrs, thead+tbody)
+	sb.WriteString(`><thead><tr>`)
+	for _, col := range columns {
+		sb.WriteString(`<th class="fuaran-grid-header">`)
+		writeEscapedText(sb, strValue(col.Fields["label"]))
+		sb.WriteString("</th>")
+	}
+	sb.WriteString("</tr></thead><tbody>")
+	rowClass := "fuaran-grid-row" + gridRowInteractiveClass(hasRowAction)
+	for rowIndex, row := range window.rows {
+		sb.WriteString(`<tr class="`)
+		sb.WriteString(rowClass)
+		sb.WriteByte('"')
+		if index, ok := window.rowIndex(rowIndex); ok {
+			sb.WriteString(` aria-rowindex="`)
+			sb.WriteString(strconv.Itoa(index))
+			sb.WriteByte('"')
+		}
+		sb.WriteByte('>')
+		for _, col := range columns {
+			sb.WriteString(`<td class="fuaran-grid-cell"><span>`)
+			writeEscapedText(sb, gridCellText(col, row))
+			sb.WriteString("</span></td>")
+		}
+		sb.WriteString("</tr>")
+	}
+	sb.WriteString("</tbody></table>")
 }
 
 // ─── The row window (Phase 1892 contract; this host's adoption, Phase 1912) ──
@@ -2804,17 +2863,13 @@ func textRanks(texts []dataframe.Cell) []dataframe.Cell {
 	return ranked.Columns[len(ranked.Columns)-1].Cells
 }
 
-// sortGridRows sorts rows STABLY by a descriptor over the columns' field names.
-// A column index outside the set, or a column with no field, leaves the
-// authored order standing; empty cells sort last in both directions.
-func sortGridRows(columns []wire.Obj, column int, direction string, rows []wire.Obj) []wire.Obj {
-	out := append([]wire.Obj(nil), rows...)
+func sortGridOrder(columns []wire.Obj, column int, direction string, rows []wire.Obj) ([]int, bool) {
 	if column >= len(columns) {
-		return out
+		return nil, false
 	}
 	field, ok := columns[column].Fields["field"].(wire.Str)
 	if !ok {
-		return out
+		return nil, false
 	}
 	sign := 1
 	if direction == "desc" {
@@ -2837,6 +2892,18 @@ func sortGridRows(columns []wire.Obj, column int, direction string, rows []wire.
 		}
 		return a.number < b.number
 	})
+	return order, true
+}
+
+// sortGridRows sorts rows STABLY by a descriptor over the columns' field names.
+// A column index outside the set, or a column with no field, leaves the
+// authored order standing; empty cells sort last in both directions.
+func sortGridRows(columns []wire.Obj, column int, direction string, rows []wire.Obj) []wire.Obj {
+	order, ok := sortGridOrder(columns, column, direction, rows)
+	if !ok {
+		return append([]wire.Obj(nil), rows...)
+	}
+	out := make([]wire.Obj, len(rows))
 	for i, from := range order {
 		out[i] = rows[from]
 	}
@@ -3017,10 +3084,16 @@ func (w presentedWindow) rowIndex(i int) (int, bool) {
 // rowTotal. A grid declaring none of these renders its rows as they came. Phase
 // 1912 built this for the windowed grid alone; Phase 3290 runs every bound grid
 // through it, so a sorted or paged grid presents the rows the reference presents.
-func (r *renderer) slicedGrid(columns []wire.Obj, rows wire.Arr, fields map[string]wire.Value, hasRowAction bool) string {
+func (r *renderer) slicedGridInto(sb *strings.Builder, columns []wire.Obj, rows wire.Arr, fields map[string]wire.Value, hasRowAction bool) {
 	ordered := gridObjRows(rows)
 	if column, direction, ok := r.effectiveGridSort(fields); ok {
-		ordered = sortGridRows(columns, column, direction, ordered)
+		if order, sorted := sortGridOrder(columns, column, direction, ordered); sorted {
+			permuted := make([]wire.Obj, len(ordered))
+			for i, from := range order {
+				permuted[i] = ordered[from]
+			}
+			ordered = permuted
+		}
 	}
 	windowKey, windowed := fields["windowStateKey"].(wire.Str)
 	hostWindows := windowed && sourceHostSlicesOn(fields["source"], string(windowKey))
@@ -3038,63 +3111,36 @@ func (r *renderer) slicedGrid(columns []wire.Obj, rows wire.Arr, fields map[stri
 		descriptor, hasWindow := gridWindowOfValue(r.sources.Values[string(windowKey)])
 		window = presentGridWindow(hostWindows, total, hasTotal, descriptor, hasWindow, pageRows)
 	}
-	table := boundGrid(columns, hasRowAction, window)
 	if !paged {
-		return table
+		boundGridInto(sb, columns, hasRowAction, window)
+		return
 	}
+	sb.WriteString(`<div class="fuaran-grid-paged">`)
+	boundGridInto(sb, columns, hasRowAction, window)
 	status := "Page " + strconv.Itoa(page.page)
 	if page.hasLast {
 		status += " of " + strconv.Itoa(page.lastPage)
 	}
-	step := func(label string) string {
-		return textElement("button", []attr{{"class", "fuaran-grid-pager-step"}, {"type", "button"}, {"disabled", ""}}, label)
-	}
-	pager := element("nav", []attr{{"class", "fuaran-grid-pager"}, {"aria-label", "Pagination"}},
-		step("Previous")+
-			textElement("span", []attr{{"class", "fuaran-grid-pager-status"}, {"aria-live", "polite"}}, status)+
-			step("Next"))
-	return element("div", []attr{{"class", "fuaran-grid-paged"}}, table+pager)
+	sb.WriteString(`<nav class="fuaran-grid-pager" aria-label="Pagination"><button class="fuaran-grid-pager-step" type="button" disabled="">Previous</button>`)
+	writeTextElement(sb, "span", []attr{{"class", "fuaran-grid-pager-status"}, {"aria-live", "polite"}}, status)
+	sb.WriteString(`<button class="fuaran-grid-pager-step" type="button" disabled="">Next</button></nav></div>`)
 }
 
-// dataGrid: a static read-only grid renders the semantic <table>.
-//
-// Phase 668 — the bound-grid posture is COMPLETENESS, which is the same posture
-// Phase 651 set for the rest of this host's static emission: a grid is data, and
-// a host that has already resolved the rows (the placeholder's row count was
-// computed from them) while printing "hydrates client-side" withholds what it
-// holds. A no-JS surface — an email digest, an ops report, a crawler — can never
-// recover it, and where a client DOES arrive the placeholder breaks the islands
-// contract's mismatch-freedom property, since the client must replace the markup
-// rather than attach to it.
-//
-// The boundary that remains is declared, not incidental: a cell is projected
-// either by `field` (declarative, on the wire) or by a host closure (`value`),
-// and a closure decodes as an opaque sentinel. So a grid declaring NO
-// field-projected column — including one declaring no columns — keeps the
-// placeholder, because there is nothing server-side to draw and the placeholder
-// at least says so; a mixed grid renders, with its closure-projected cells
-// empty. A source that does not resolve to rows (an unbound Query, an opaque
-// Static, a State this host leaves unresolved) likewise keeps the placeholder:
-// the same contract as before, narrowed to the cases that genuinely cannot be
-// served.
-//
-// The line Phase 651 drew does not move: render(tree, data) → bytes stays a pure
-// function, no session state, no server-side interaction handling. A rendered
-// bound grid is inert markup: it presents the order, the page and the window the
-// document and the seeded State declare, and a CHANGE to any of them, or an edit,
-// is the client's.
-func (r *renderer) dataGrid(fields map[string]wire.Value) string {
+// dataGridInto: a static read-only grid renders the semantic <table>.
+func (r *renderer) dataGridInto(sb *strings.Builder, fields map[string]wire.Value) {
 	if staticRows, ok := fields["staticRows"].(wire.Obj); ok {
-		return r.staticTable(staticRows.Fields)
+		r.staticTableInto(sb, staticRows.Fields)
+		return
 	}
 	resolved := r.source(fields["source"])
 	columns := gridColumns(fields["columns"])
 	if rows, ok := resolved.(wire.Arr); ok && anyFieldProjected(columns) {
 		_, hasRowAction := fields["onRowClick"]
-		return r.slicedGrid(columns, rows, fields, hasRowAction)
+		r.slicedGridInto(sb, columns, rows, fields, hasRowAction)
+		return
 	}
 	count := seqLen(resolved)
-	return textElement("div", []attr{
+	writeTextElement(sb, "div", []attr{
 		{"class", "fuaran-grid fuaran-grid-ssr-placeholder"},
 		{"data-fuaran-ssr-placeholder", "DataGrid"},
 		{"data-fuaran-row-count", strconv.Itoa(count)},
@@ -3204,7 +3250,7 @@ func markerText(marker wire.Obj) string {
 // rides the `on` field and resolves through the shared binding resolver (an
 // unwritten Selection falls back to its declared defaultValue), so SSR renders
 // the branch the client's first render will.
-func (r *renderer) switchKind(fields map[string]wire.Value) string {
+func (r *renderer) switchKindInto(sb *strings.Builder, fields map[string]wire.Value) {
 	valueStr := ""
 	selectorResolved := false
 	if key, ok := fields["stateKey"].(wire.Str); ok {
@@ -3213,45 +3259,40 @@ func (r *renderer) switchKind(fields map[string]wire.Value) string {
 			selectorResolved = true
 		}
 	} else if on, ok := fields["on"]; ok {
-		// Phase 1535 — the SCALAR resolver. resolveBinding's Transform arm is
-		// row-shaped and cannot serve a string slot, so a computed selector fell
-		// through to `default` with nothing saying why. Every other binding case
-		// resolves exactly as before.
 		if resolved, ok := r.scalarText(on); ok {
 			valueStr = resolved
 			selectorResolved = true
 		}
 	}
-	// Phase 1535 — first-match-wins over both kinds of case, through the one
-	// shared definition, so this renderer cannot drift from the others on the
-	// order or on what a predicate that fails to resolve means.
 	if child, ok := r.switchCase(fields["cases"], valueStr, selectorResolved); ok {
-		return r.renderNode(child)
+		r.renderNodeInto(sb, child)
+		return
 	}
 	if def, ok := asNode(fields["default"]); ok {
-		return r.renderNode(def)
+		r.renderNodeInto(sb, def)
 	}
-	return ""
 }
 
-func (r *renderer) fragmentRef(refID string, fields map[string]wire.Value) string {
+func (r *renderer) fragmentRefInto(sb *strings.Builder, refID string, fields map[string]wire.Value) {
 	name, ok := fields["name"].(wire.Str)
 	if !ok {
-		return ""
+		return
 	}
 	fragName := string(name)
 	if r.expanding[fragName] {
-		return textElement("div", []attr{
+		writeTextElement(sb, "div", []attr{
 			{"class", "fuaran-fragment-cycle-placeholder"},
 			{"data-fuaran-fragment-cycle", fragName},
 		}, "[fuaran:fragment cycle '"+fragName+"']")
+		return
 	}
 	if r.expandedNodes >= wire.MaxNodes {
-		return textElement("div", []attr{
+		writeTextElement(sb, "div", []attr{
 			{"class", "fuaran-depth-exceeded"},
 			{"data-fuaran-fragment-budget", "exceeded"},
 			{"role", "note"},
 		}, "[subtree omitted: expanded fragment budget exceeds MaxNodes = "+strconv.Itoa(wire.MaxNodes)+"]")
+		return
 	}
 	if body, found := r.fragments[fragName]; found {
 		if r.expanding == nil {
@@ -3266,9 +3307,10 @@ func (r *renderer) fragmentRef(refID string, fields map[string]wire.Value) strin
 			delete(r.expanding, fragName)
 			r.idPrefix = prevPrefix
 		}()
-		return r.renderNode(body)
+		r.renderNodeInto(sb, body)
+		return
 	}
-	return textElement("div", []attr{
+	writeTextElement(sb, "div", []attr{
 		{"class", "fuaran-fragment-unresolved-placeholder"},
 		{"data-fuaran-fragment-unresolved", fragName},
 	}, "[fuaran:fragment unresolved '"+fragName+"']")
@@ -3336,6 +3378,8 @@ func RenderHTMLWithEgress(node wire.Node, sources BindingSources, policy EgressP
 	// of its own reads what a sibling declared. Laid UNDER the caller's own
 	// sources: a seed is never an override. See seeds.go.
 	r := &renderer{sources: WithStateSeeds(node, sources), fragments: fragments, egress: policy}
-	html := r.renderNode(node)
-	return html, r.err
+	var sb strings.Builder
+	sb.Grow(4096)
+	r.renderNodeInto(&sb, node)
+	return sb.String(), r.err
 }
