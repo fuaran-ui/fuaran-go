@@ -3907,12 +3907,41 @@ func decodeCellKindErased(w *walkState, raw any, path string) Value {
 	// required one admits absence, absentLeniency; an optional one is carried
 	// exactly when written), labels as TextSource, ButtonGroup's buttons as
 	// ButtonGroupItem records. An undeclared member is kept (§15.8).
-	return decodeCaseOrdinal(w, obj, path, &idl.UnionCellKindErased, tag)
+	out := decodeCaseOrdinal(w, obj, path, &idl.UnionCellKindErased, tag)
+	if tag == "Button" {
+		if o, ok := out.(Obj); ok {
+			checkRowButtonPredicates(o.Fields, path)
+		}
+	}
+	return out
+}
+
+// checkRowButtonPredicates enforces Phase 3363 (D107) invariants on both
+// CellKindErased.Button and ButtonGroupItem: whenField, disabledField, and
+// labelField must be non-empty/non-whitespace when present, and whenEquals
+// requires whenField (whenEquals: "" with a non-blank whenField is allowed).
+func checkRowButtonPredicates(fields map[string]Value, path string) {
+	for _, key := range []string{"whenField", "disabledField", "labelField"} {
+		if v, ok := fields[key]; ok {
+			if s, isStr := v.(Str); isStr && strings.TrimSpace(string(s)) == "" {
+				failExpecting(CodeWrongType, path+"."+key, "expected a non-empty field name string", "a non-empty field name string")
+			}
+		}
+	}
+	if _, hasEq := fields["whenEquals"]; hasEq {
+		if _, hasField := fields["whenField"]; !hasField {
+			failExpecting(CodeWrongType, path+".whenEquals", "whenEquals requires whenField to be present", "whenField to be present alongside whenEquals")
+		}
+	}
 }
 
 // decodeButtonGroupItem — one ButtonGroup button, read from its record's rows.
 func decodeButtonGroupItem(w *walkState, raw any, path string) Value {
-	return decodeRecordOrdinal(w, raw, path, &idl.RecordButtonGroupItem)
+	out := decodeRecordOrdinal(w, raw, path, &idl.RecordButtonGroupItem)
+	if o, ok := out.(Obj); ok {
+		checkRowButtonPredicates(o.Fields, path)
+	}
+	return out
 }
 
 // nearMiss — decode-time didactics for the grid-behaviour family's NEAR MISSES.

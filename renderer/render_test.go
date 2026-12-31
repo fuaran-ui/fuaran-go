@@ -581,3 +581,38 @@ func TestStreamingFragmentRefCyclesAndDiamondReuse(t *testing.T) {
 		t.Errorf("diamond FragmentRef rendered %d copies of Shared, want 2:\n%s", count, diamondHTML)
 	}
 }
+
+func TestBoundGridRowVaryingActionCells(t *testing.T) {
+	node := mustDecode(t, `{"id":"grid-row-varying-actions","kind":{"$type":"DataGrid","columns":[`+
+		`{"field":"name","kind":{"$type":"Text"},"label":"Name"},`+
+		`{"kind":{"$type":"ButtonGroup","buttons":[`+
+		`{"disabledField":"isPending","label":"Archive","labelField":"archiveLabel","onClick":"<closure>","whenEquals":"active","whenField":"status"},`+
+		`{"disabledField":"isPending","label":"Restore","onClick":"<closure>","whenEquals":"archived","whenField":"status"},`+
+		`{"disabledField":"isPending","label":"Delete","onClick":"<closure>","whenEquals":"archived","whenField":"status"}`+
+		`]},"label":"Actions"},`+
+		`{"kind":{"$type":"Button","disabledField":"isPending","label":"Promote","labelField":"promoteLabel","onClick":"<closure>","whenField":"canPromote"},"label":"Promote"}`+
+		`],"rowKeyField":"name","source":{"$type":"Transform","pipeline":[],"source":{"columns":{`+
+		`"archiveLabel":{"validity":[true,true,true,true],"values":["","Archiving...","",""]},`+
+		`"canPromote":{"validity":[true,true,true,true],"values":[true,false,false,false]},`+
+		`"isPending":{"validity":[true,true,true,true],"values":[false,true,false,false]},`+
+		`"name":{"validity":[true,true,true,true],"values":["Alpha","Beta","Gamma","Delta"]},`+
+		`"promoteLabel":{"validity":[true,true,true,true],"values":["Promote now","","",""]},`+
+		`"status":{"validity":[true,true,true,true],"values":["active","active","archived","pending"]}`+
+		`},"schema":[{"name":"name","type":"string"},{"name":"status","type":"string"},{"name":"isPending","type":"bool"},{"name":"canPromote","type":"bool"},{"name":"archiveLabel","type":"string"},{"name":"promoteLabel","type":"string"}]}}}}`)
+	html := renderHTML(t, node, BindingSources{})
+	wants := []string{
+		`<span class="fuaran-grid-cell-button-group"><button class="fuaran-grid-cell-button">Archive</button></span>`,
+		`<td class="fuaran-grid-cell"><button class="fuaran-grid-cell-button">Promote now</button></td>`,
+		`<span class="fuaran-grid-cell-button-group"><button class="fuaran-grid-cell-button" disabled="">Archiving...</button></span>`,
+		`<span class="fuaran-grid-cell-button-group"><button class="fuaran-grid-cell-button">Restore</button><button class="fuaran-grid-cell-button">Delete</button></span>`,
+		`<span class="fuaran-grid-cell-button-group"></span>`,
+	}
+	for _, want := range wants {
+		if !strings.Contains(html, want) {
+			t.Errorf("missing expected HTML %q in:\n%s", want, html)
+		}
+	}
+	if emptyCells := strings.Count(html, `<td class="fuaran-grid-cell"></td>`); emptyCells != 3 {
+		t.Errorf("got %d empty hidden-button <td> cells, want 3:\n%s", emptyCells, html)
+	}
+}

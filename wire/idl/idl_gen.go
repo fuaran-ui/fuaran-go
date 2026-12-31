@@ -3,7 +3,7 @@
 package idl
 
 // SourceSHA256 is the SHA-256 of the idl.json bytes this file was generated from.
-const SourceSHA256 = "027dc473b30d7aa7a3ad0b41f06d76d29abe60b67152badabb7f41d574fb139c"
+const SourceSHA256 = "2fb60fea0ac09330301dc3541a3a3fd6dc5713af7111305b95ec0db3055136ba"
 
 // SourceVersion is the idl.json format version.
 const SourceVersion = 1
@@ -630,6 +630,10 @@ var (
 		{Tag: "Button", Fields: []Field{
 			{Name: "label", Optionality: Required, Type: Type{Kind: TUnion, Name: "TextSource"}},
 			{Name: "onClick", Optionality: Optional, Type: Type{Kind: TFn, Wire: "<closure>"}},
+			{Name: "whenField", Optionality: Optional, Type: Type{Kind: TStr}},
+			{Name: "whenEquals", Optionality: Optional, Type: Type{Kind: TStr}},
+			{Name: "disabledField", Optionality: Optional, Type: Type{Kind: TStr}},
+			{Name: "labelField", Optionality: Optional, Type: Type{Kind: TStr}},
 		}},
 		{Tag: "ButtonGroup", Fields: []Field{
 			{Name: "buttons", Optionality: Required, Type: Type{Kind: TList, Elem: &Type{Kind: TRecord, Name: "ButtonGroupItem"}}},
@@ -1077,6 +1081,10 @@ var (
 	RecordButtonGroupItem = Record{Name: "ButtonGroupItem", Fields: []Field{
 		{Name: "label", Optionality: Required, Type: Type{Kind: TUnion, Name: "TextSource"}},
 		{Name: "onClick", Optionality: Optional, Type: Type{Kind: TFn, Wire: "<closure>"}},
+		{Name: "whenField", Optionality: Optional, Type: Type{Kind: TStr}},
+		{Name: "whenEquals", Optionality: Optional, Type: Type{Kind: TStr}},
+		{Name: "disabledField", Optionality: Optional, Type: Type{Kind: TStr}},
+		{Name: "labelField", Optionality: Optional, Type: Type{Kind: TStr}},
 	}}
 	RecordChartHandle = Record{Name: "ChartHandle", Fields: []Field{
 		{Name: "label", Optionality: Required, Type: Type{Kind: TUnion, Name: "TextSource"}},

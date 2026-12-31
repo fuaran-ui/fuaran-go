@@ -2677,20 +2677,69 @@ func gridCellText(column wire.Obj, row wire.Obj) string {
 	return displayString(value)
 }
 
-// boundGrid emits the resolved rows as the reference grid's own <table> markup.
+// evalRowButton evaluates Phase 3363 (D107) declarative row-field predicates
+// (whenField, whenEquals, disabledField, labelField) for one action button
+// against a single resolved row — parity-locked with .NET GridModel.evalRowButton.
+func evalRowButton(row wire.Obj, fallbackLabel string, fields map[string]wire.Value) (visible bool, disabled bool, label string) {
+	visible = true
+	if wf, ok := fields["whenField"].(wire.Str); ok {
+		val, present := row.Fields[string(wf)]
+		if we, hasEq := fields["whenEquals"].(wire.Str); hasEq {
+			if !present || val == nil {
+				visible = false
+			} else if _, isNull := val.(wire.Null); isNull {
+				visible = false
+			} else {
+				visible = displayString(val) == string(we)
+			}
+		} else {
+			b, isBool := val.(wire.Bool)
+			visible = present && isBool && bool(b)
+		}
+	}
+
+	if df, ok := fields["disabledField"].(wire.Str); ok {
+		if val, present := row.Fields[string(df)]; present {
+			if b, isBool := val.(wire.Bool); isBool && bool(b) {
+				disabled = true
+			}
+		}
+	}
+
+	label = fallbackLabel
+	if lf, ok := fields["labelField"].(wire.Str); ok {
+		if val, present := row.Fields[string(lf)]; present {
+			if s, isStr := val.(wire.Str); isStr && string(s) != "" {
+				label = string(s)
+			}
+		}
+	}
+	return visible, disabled, label
+}
+
+func writeRowButton(sb *strings.Builder, disabled bool, label string) {
+	if disabled {
+		sb.WriteString(`<button class="fuaran-grid-cell-button" disabled="">`)
+	} else {
+		sb.WriteString(`<button class="fuaran-grid-cell-button">`)
+	}
+	writeEscapedText(sb, label)
+	sb.WriteString(`</button>`)
+}
+
+// boundGridInto emits the resolved rows as the reference grid's own <table> markup.
 // The element shape and class vocabulary match the reference renderer's
 // simple-table grid path exactly (fuaran-grid / -header / -row / -cell, a <span>
 // inside each cell), which is what keeps the islands contract's mismatch-freedom
 // property true for a bound grid: the client re-renders into markup it already
 // agrees with rather than replacing a foreign placeholder.
 //
-// Rich cell kinds (TonedPill, Checkbox, Link, Progress, …) render their TEXT
-// projection here — this host's inert server semantics for every interactive
-// node, not a special case for grids.
+// Phase 3363 (D107): Button and ButtonGroup cells evaluate optional declarative
+// row-field predicates (whenField, whenEquals, disabledField, labelField) per row.
 //
 // Phase 1912 — the rows drawn are the window's. Where a window is in effect each
 // carries its aria-rowindex in the whole range, and the table its aria-rowcount.
-func boundGridInto(sb *strings.Builder, columns []wire.Obj, hasRowAction bool, window presentedWindow) {
+func (r *renderer) boundGridInto(sb *strings.Builder, columns []wire.Obj, hasRowAction bool, window presentedWindow) {
 	sb.WriteString(`<table class="fuaran-grid"`)
 	if count, ok := window.rowCount(); ok {
 		sb.WriteString(` aria-rowcount="`)
@@ -2716,9 +2765,42 @@ func boundGridInto(sb *strings.Builder, columns []wire.Obj, hasRowAction bool, w
 		}
 		sb.WriteByte('>')
 		for _, col := range columns {
-			sb.WriteString(`<td class="fuaran-grid-cell"><span>`)
-			writeEscapedText(sb, gridCellText(col, row))
-			sb.WriteString("</span></td>")
+			kindObj, hasKind := col.Fields["kind"].(wire.Obj)
+			ktype := ""
+			if hasKind {
+				ktype = kindObj.Tag
+				if ktype == "" {
+					ktype = strValue(kindObj.Fields["$type"])
+				}
+			}
+			switch ktype {
+			case "Button":
+				sb.WriteString(`<td class="fuaran-grid-cell">`)
+				visible, disabled, label := evalRowButton(row, r.text(kindObj.Fields["label"]), kindObj.Fields)
+				if visible {
+					writeRowButton(sb, disabled, label)
+				}
+				sb.WriteString("</td>")
+			case "ButtonGroup":
+				sb.WriteString(`<td class="fuaran-grid-cell"><span class="fuaran-grid-cell-button-group">`)
+				if arr, ok := kindObj.Fields["buttons"].(wire.Arr); ok {
+					for _, rawItem := range arr {
+						item, ok := rawItem.(wire.Obj)
+						if !ok {
+							continue
+						}
+						visible, disabled, label := evalRowButton(row, r.text(item.Fields["label"]), item.Fields)
+						if visible {
+							writeRowButton(sb, disabled, label)
+						}
+					}
+				}
+				sb.WriteString("</span></td>")
+			default:
+				sb.WriteString(`<td class="fuaran-grid-cell"><span>`)
+				writeEscapedText(sb, gridCellText(col, row))
+				sb.WriteString("</span></td>")
+			}
 		}
 		sb.WriteString("</tr>")
 	}
@@ -3112,11 +3194,11 @@ func (r *renderer) slicedGridInto(sb *strings.Builder, columns []wire.Obj, rows 
 		window = presentGridWindow(hostWindows, total, hasTotal, descriptor, hasWindow, pageRows)
 	}
 	if !paged {
-		boundGridInto(sb, columns, hasRowAction, window)
+		r.boundGridInto(sb, columns, hasRowAction, window)
 		return
 	}
 	sb.WriteString(`<div class="fuaran-grid-paged">`)
-	boundGridInto(sb, columns, hasRowAction, window)
+	r.boundGridInto(sb, columns, hasRowAction, window)
 	status := "Page " + strconv.Itoa(page.page)
 	if page.hasLast {
 		status += " of " + strconv.Itoa(page.lastPage)
