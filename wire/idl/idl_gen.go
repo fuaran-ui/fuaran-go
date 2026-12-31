@@ -3,7 +3,7 @@
 package idl
 
 // SourceSHA256 is the SHA-256 of the idl.json bytes this file was generated from.
-const SourceSHA256 = "d6970a51b1427a48bcbba73e84775fd3eda4fa0ffb572999aec5252a4fc7fcdd"
+const SourceSHA256 = "5718a64d2c92547b580f045697a5c8ef8cc8cc7d721535e144300c1c1b2c5961"
 
 // SourceVersion is the idl.json format version.
 const SourceVersion = 1
@@ -1239,6 +1239,10 @@ var (
 		{Name: "max", Optionality: Required, Type: Type{Kind: TFloat}},
 		{Name: "min", Optionality: Required, Type: Type{Kind: TFloat}},
 	}}
+	RecordRowAction = Record{Name: "RowAction", Fields: []Field{
+		{Name: "action", Optionality: Required, Type: Type{Kind: TUnion, Name: "Action"}},
+		{Name: "label", Optionality: Required, Type: Type{Kind: TUnion, Name: "TextSource"}},
+	}}
 	RecordSelectOption = Record{Name: "SelectOption", Fields: []Field{
 		{Name: "label", Optionality: Required, Type: Type{Kind: TUnion, Name: "TextSource"}},
 		{Name: "value", Optionality: Required, Type: Type{Kind: TStr}},
@@ -1270,6 +1274,7 @@ var (
 		{Name: "citations", Optionality: OmitDefault, Default: "[]", Type: Type{Kind: TList, Elem: &Type{Kind: TRecord, Name: "TableCitation"}}},
 		{Name: "defaultSort", Optionality: Optional, Type: Type{Kind: TRecord, Name: "DefaultSort"}},
 		{Name: "headers", Optionality: Required, Type: Type{Kind: TList, Elem: &Type{Kind: TUnion, Name: "TextSource"}}},
+		{Name: "rowAction", Optionality: Optional, Type: Type{Kind: TList, Elem: &Type{Kind: TRecord, Name: "RowAction"}}},
 		{Name: "rows", Optionality: Required, Type: Type{Kind: TList, Elem: &Type{Kind: TList, Elem: &Type{Kind: TUnion, Name: "TextSource"}}}},
 		{Name: "sortable", Optionality: Optional, Type: Type{Kind: TBool}},
 	}}
@@ -1411,7 +1416,7 @@ var Enums = []*Enum{&EnumAppearance, &EnumBoxKey, &EnumBoxRole, &EnumCaptureSour
 var Unions = []*Union{&UnionAction, &UnionBinding, &UnionBoxLayout, &UnionCallResultTarget, &UnionCellFormat, &UnionCellKindErased, &UnionChartAnnotation, &UnionChartAnnotationRange, &UnionChartAnnotationX, &UnionChartHandleMove, &UnionChartScale, &UnionChartYScale, &UnionColumnWidth, &UnionCurveCommand, &UnionDrawingScaleKind, &UnionFormFieldKind, &UnionFormat, &UnionFragmentArg, &UnionHoleDecl, &UnionHoleValueSpace, &UnionLocalFlushTrigger, &UnionLocaleSource, &UnionMediaKind, &UnionScalar, &UnionShape, &UnionTextSource}
 
 // Records is every record row, in idl.json order.
-var Records = []*Record{&RecordAccessibility, &RecordAffordance, &RecordAffordanceAlias, &RecordButtonGroupItem, &RecordChartHandle, &RecordChartInterval, &RecordChartRegion, &RecordChartSeriesSpec, &RecordChartSort, &RecordColumnErased, &RecordCompareRule, &RecordContentHash, &RecordDateTimeRangePair, &RecordDefaultSort, &RecordDrawPoint, &RecordDrawStyle, &RecordDrawingAxisBinding, &RecordDrawingHandle, &RecordDrawingManipulation, &RecordDrawingScale, &RecordEffectClass, &RecordFieldRule, &RecordFilterSpec, &RecordFormField, &RecordGuestChannel, &RecordInvokeArg, &RecordKeyBinding, &RecordMapMarker, &RecordMarkdownCitation, &RecordMetricComparison, &RecordRangePair, &RecordSelectOption, &RecordSelectOptionGroup, &RecordSemanticStyle, &RecordSrcSetEntry, &RecordStateBehaviour, &RecordStaticRows, &RecordStyleDelta, &RecordSwitchCase, &RecordTabHeader, &RecordTableCitation, &RecordTrackEntry, &RecordTransformParam, &RecordTreeItem, &RecordViewBox}
+var Records = []*Record{&RecordAccessibility, &RecordAffordance, &RecordAffordanceAlias, &RecordButtonGroupItem, &RecordChartHandle, &RecordChartInterval, &RecordChartRegion, &RecordChartSeriesSpec, &RecordChartSort, &RecordColumnErased, &RecordCompareRule, &RecordContentHash, &RecordDateTimeRangePair, &RecordDefaultSort, &RecordDrawPoint, &RecordDrawStyle, &RecordDrawingAxisBinding, &RecordDrawingHandle, &RecordDrawingManipulation, &RecordDrawingScale, &RecordEffectClass, &RecordFieldRule, &RecordFilterSpec, &RecordFormField, &RecordGuestChannel, &RecordInvokeArg, &RecordKeyBinding, &RecordMapMarker, &RecordMarkdownCitation, &RecordMetricComparison, &RecordRangePair, &RecordRowAction, &RecordSelectOption, &RecordSelectOptionGroup, &RecordSemanticStyle, &RecordSrcSetEntry, &RecordStateBehaviour, &RecordStaticRows, &RecordStyleDelta, &RecordSwitchCase, &RecordTabHeader, &RecordTableCitation, &RecordTrackEntry, &RecordTransformParam, &RecordTreeItem, &RecordViewBox}
 
 // Ops is every TreeOp row, in idl.json order.
 var Ops = []*Op{&OpAppendText, &OpBatch, &OpEditNode, &OpInsertChild, &OpMoveNode, &OpPatchStyle, &OpRemoveNode, &OpReorderChildren, &OpReplaceBinding, &OpReplaceRoot, &OpUpdateAccessibility, &OpUpdateProp, &OpUpdateState, &OpUpdateStyle, &OpUpdateTooltip}

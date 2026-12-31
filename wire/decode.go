@@ -4104,7 +4104,33 @@ func decodeStaticRows(w *walkState, raw any, path string) Value {
 		rows, _ := obj["rows"].([]any)
 		return decodeTableCitations(w, raw, path, rows)
 	})
+	// Phase 2549 (D105) — read against the rows, so a bad row list is reported first.
+	s.field("rowAction", func(w *walkState, raw any, path string) Value {
+		rows, _ := obj["rows"].([]any)
+		return decodeRowActions(w, raw, path, rows)
+	})
 	return s.build("")
+}
+
+func decodeRowAction(w *walkState, raw any, path string) Obj {
+	s := newRecordSpec(w, expectObject(raw, path), path, &idl.RecordRowAction)
+	s.field("label", decodeTextSource)
+	s.field("action", decodeAction)
+	return s.build("")
+}
+
+// decodeRowActions — Phase 2549 (D105): one RowAction per row in staticRows.rows.
+func decodeRowActions(w *walkState, raw any, path string, rows []any) Value {
+	items := expectArray(raw, path)
+	if len(items) != len(rows) {
+		fail(CodeWrongType, path, "expected one rowAction entry per row in staticRows.rows at "+path)
+	}
+	out := make(Arr, len(items))
+	for i, item := range items {
+		itemPath := path + "[" + strconv.Itoa(i) + "]"
+		out[i] = decodeRowAction(w, item, itemPath)
+	}
+	return out
 }
 
 // decodeTableCoordinate — a cited cell's row or column: a non-negative integer,

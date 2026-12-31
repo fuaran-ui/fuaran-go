@@ -1363,8 +1363,17 @@ func TestDecoderFuzzAllocationBudget(t *testing.T) {
 
 func fuzzEveryNth(n int, name string, broken func(string) fuzzSubjectResult) fuzzSubject {
 	ok := fuzzSubjectResult{refusedCode: "INVALID_JSON"}
+	var mu sync.Mutex
+	order := map[string]int{}
 	return fuzzSubject{name: name, run: func(input string) fuzzSubjectResult {
-		if len(input)%n == 0 {
+		mu.Lock()
+		ord, exists := order[input]
+		if !exists {
+			ord = len(order) + 1
+			order[input] = ord
+		}
+		mu.Unlock()
+		if ord%n == 0 {
 			return broken(input)
 		}
 		return ok

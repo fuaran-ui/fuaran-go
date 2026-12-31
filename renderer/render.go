@@ -2476,10 +2476,14 @@ func (r *renderer) fileUpload(fields map[string]wire.Value) string {
 
 func (r *renderer) staticTable(fields map[string]wire.Value) string {
 	var headerCells strings.Builder
+	rowActions, hasRowAction := fields["rowAction"].(wire.Arr)
 	if headers, ok := fields["headers"].(wire.Arr); ok {
 		for _, h := range headers {
 			headerCells.WriteString(textElement("th", []attr{{"class", "fuaran-table-header"}}, r.text(h)))
 		}
+	}
+	if hasRowAction {
+		headerCells.WriteString(textElement("th", []attr{{"class", "fuaran-table-header"}}, ""))
 	}
 	// Phase 2592 — the cited cells by coordinate (WIRE_FORMAT.md §3.6.33).
 	cited := map[[2]int64]wire.Obj{}
@@ -2517,6 +2521,21 @@ func (r *renderer) staticTable(fields map[string]wire.Value) string {
 				cells.WriteString(element("td",
 					[]attr{{"class", "fuaran-table-cell"}, {"data-fact", string(reference)}},
 					label+escapeText(r.text(c))))
+			}
+			// Phase 2549 (D105) — optional trailing action button cell.
+			if hasRowAction && i < len(rowActions) {
+				if ra, ok := rowActions[i].(wire.Obj); ok {
+					btnAttrs := []attr{{"class", "fuaran-grid-cell-button"}, {"type", "button"}}
+					if act, ok := ra.Fields["action"].(wire.Obj); ok {
+						if t, _ := act.Fields["$type"].(wire.Str); string(t) == "CommitLocal" {
+							if nodeId, ok := act.Fields["nodeId"].(wire.Str); ok {
+								btnAttrs = append(btnAttrs, attr{"data-fuaran-commit", string(nodeId)})
+							}
+						}
+					}
+					btn := textElement("button", btnAttrs, r.text(ra.Fields["label"]))
+					cells.WriteString(element("td", []attr{{"class", "fuaran-table-cell"}}, btn))
+				}
 			}
 			bodyRows.WriteString(element("tr", []attr{{"class", "fuaran-table-row"}}, cells.String()))
 		}
