@@ -1,9 +1,11 @@
 package serverdriven
 
 import (
+	"encoding/json"
 	"sort"
 
 	"github.com/fuaran-ui/fuaran-go/ops"
+	"github.com/fuaran-ui/fuaran-go/renderer"
 	"github.com/fuaran-ui/fuaran-go/wire"
 )
 
@@ -183,4 +185,321 @@ func walkNodes(node wire.Node, visit func(wire.Node)) {
 	for _, child := range ops.Children(node, ops.ReachKeyed) {
 		walkNodes(child, visit)
 	}
+}
+
+// ── Inbound availability gate: shown + enabled checks (Phase 3354) ──────────
+//
+// Runs immediately after node existence (ops.FindNode) and before event
+// legitimacy, matching the .NET server-driven gate order:
+//   existence -> shown -> enabled -> event -> payload -> host policy.
+
+func checkNodeAvailability(tree wire.Node, sources renderer.BindingSources, node wire.Node, ev Event) *Reject {
+	if _, shown := tryFindShown(tree, sources, ev.NodeID); !shown {
+		detail := hiddenDetail(tree, sources, ev.NodeID)
+		if detail == "" {
+			detail = "node is not shown"
+		}
+		return &Reject{
+			Reason:  ReasonNodeUnavailable,
+			NodeID:  ev.NodeID,
+			Message: "node '" + ev.NodeID + "' is unavailable: " + detail,
+		}
+	}
+	if detail := disabledDetail(node, sources, ev); detail != "" {
+		return &Reject{
+			Reason:  ReasonNodeUnavailable,
+			NodeID:  ev.NodeID,
+			Message: "node '" + ev.NodeID + "' is unavailable: " + detail,
+		}
+	}
+	return nil
+}
+
+func isDisabledBinding(v wire.Value, sources renderer.BindingSources) bool {
+	if v == nil {
+		return false
+	}
+	b, ok, _ := renderer.ResolveBool(v, sources)
+	return ok && b
+}
+
+func isDisclosureOpen(fields map[string]wire.Value, sources renderer.BindingSources) bool {
+	if v, ok := fields["open"]; ok && v != nil {
+		if b, resolved, _ := renderer.ResolveBool(v, sources); resolved {
+			return b
+		}
+	}
+	if d, ok := fields["defaultOpen"].(wire.Bool); ok {
+		return bool(d)
+	}
+	return false
+}
+
+func isModalOpen(fields map[string]wire.Value, sources renderer.BindingSources) bool {
+	if v, ok := fields["open"]; ok && v != nil {
+		if b, resolved, _ := renderer.ResolveBool(v, sources); resolved {
+			return b
+		}
+	}
+	return false
+}
+
+func orderedChildren(fields map[string]wire.Value) []wire.Node {
+	arr, ok := fields["children"].(wire.Arr)
+	if !ok {
+		return nil
+	}
+	out := make([]wire.Node, 0, len(arr))
+	for _, item := range arr {
+		if n, ok := asNode(item); ok {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func activeTabIndex(fields map[string]wire.Value, sources renderer.BindingSources, count int) int {
+	if tags, ok := fields["tabTags"].(wire.Arr); ok {
+		if activeTag, ok := fields["activeTag"]; ok && activeTag != nil {
+			if tag, resolved, _ := renderer.ResolveScalarText(activeTag, sources); resolved {
+				for i, item := range tags {
+					if s, ok := item.(wire.Str); ok && string(s) == tag {
+						return clampTabIndex(i, count)
+					}
+				}
+			}
+		}
+	}
+	idx := 0
+	if activeIdx, ok := fields["activeIndex"]; ok && activeIdx != nil {
+		if resolved, ok, _ := renderer.ResolveInt(activeIdx, sources); ok {
+			idx = resolved
+		}
+	}
+	return clampTabIndex(idx, count)
+}
+
+func clampTabIndex(idx, count int) int {
+	if count <= 0 || idx < 0 {
+		return 0
+	}
+	if idx >= count {
+		return count - 1
+	}
+	return idx
+}
+
+func activeStepIndex(fields map[string]wire.Value, sources renderer.BindingSources) int {
+	if activeStep, ok := fields["activeStep"]; ok && activeStep != nil {
+		if resolved, ok, _ := renderer.ResolveInt(activeStep, sources); ok {
+			return resolved
+		}
+	}
+	return 0
+}
+
+func activeSwitchBranch(fields map[string]wire.Value, sources renderer.BindingSources) (wire.Node, bool) {
+	sel, resolved := renderer.SwitchSelector(fields, sources)
+	if child, matched, _ := renderer.SelectSwitchCase(fields["cases"], sel, resolved, sources); matched {
+		return child, true
+	}
+	return asNode(fields["default"])
+}
+
+func envelopeAlternatives(node wire.Node) []wire.Node {
+	return ops.Children(node, ops.ReachOf(ops.StateArm, ops.Fallback))
+}
+
+func shownChildrenOf(node wire.Node, sources renderer.BindingSources) []wire.Node {
+	fields := node.Kind.Fields
+	switch node.Kind.Tag {
+	case "Disclosure":
+		var out []wire.Node
+		if isDisclosureOpen(fields, sources) {
+			out = append(out, orderedChildren(fields)...)
+		}
+		return append(out, envelopeAlternatives(node)...)
+	case "Modal":
+		var out []wire.Node
+		if isModalOpen(fields, sources) {
+			out = append(out, orderedChildren(fields)...)
+		}
+		return append(out, envelopeAlternatives(node)...)
+	case "Tabs":
+		var out []wire.Node
+		children := orderedChildren(fields)
+		if len(children) > 0 {
+			idx := activeTabIndex(fields, sources, len(children))
+			out = append(out, children[idx])
+		}
+		return append(out, envelopeAlternatives(node)...)
+	case "Stepper":
+		var out []wire.Node
+		children := orderedChildren(fields)
+		idx := activeStepIndex(fields, sources)
+		if idx >= 0 && idx < len(children) {
+			out = append(out, children[idx])
+		}
+		return append(out, envelopeAlternatives(node)...)
+	case "Switch":
+		var out []wire.Node
+		if branch, ok := activeSwitchBranch(fields, sources); ok {
+			out = append(out, branch)
+		}
+		return append(out, envelopeAlternatives(node)...)
+	case "FragmentDecl":
+		return envelopeAlternatives(node)
+	default:
+		return ops.Children(node, ops.ReachKeyed)
+	}
+}
+
+func tryFindShown(node wire.Node, sources renderer.BindingSources, targetID string) (wire.Node, bool) {
+	visible, _ := renderer.IsNodeVisible(node, sources)
+	if !visible {
+		return wire.Node{}, false
+	}
+	if node.ID == targetID {
+		return node, true
+	}
+	for _, child := range shownChildrenOf(node, sources) {
+		if found, ok := tryFindShown(child, sources, targetID); ok {
+			return found, true
+		}
+	}
+	return wire.Node{}, false
+}
+
+func containsTarget(node wire.Node, targetID string) bool {
+	_, found := ops.FindNode(node, targetID)
+	return found
+}
+
+func anyContainsTarget(nodes []wire.Node, targetID string) bool {
+	for _, n := range nodes {
+		if containsTarget(n, targetID) {
+			return true
+		}
+	}
+	return false
+}
+
+func hiddenDetail(node wire.Node, sources renderer.BindingSources, targetID string) string {
+	if !containsTarget(node, targetID) {
+		return ""
+	}
+	visible, _ := renderer.IsNodeVisible(node, sources)
+	if !visible {
+		if node.ID == targetID {
+			return "node is hidden (visible is false)"
+		}
+		return "ancestor '" + node.ID + "' is hidden (visible is false)"
+	}
+	if node.ID == targetID {
+		return ""
+	}
+
+	fields := node.Kind.Fields
+	switch node.Kind.Tag {
+	case "Disclosure":
+		children := orderedChildren(fields)
+		if !isDisclosureOpen(fields, sources) && anyContainsTarget(children, targetID) {
+			return "node is inside closed disclosure '" + node.ID + "'"
+		}
+	case "Modal":
+		children := orderedChildren(fields)
+		if !isModalOpen(fields, sources) && anyContainsTarget(children, targetID) {
+			return "node is inside closed modal '" + node.ID + "'"
+		}
+	case "Tabs":
+		children := orderedChildren(fields)
+		if len(children) > 0 {
+			idx := activeTabIndex(fields, sources, len(children))
+			if !containsTarget(children[idx], targetID) && anyContainsTarget(children, targetID) {
+				return "node is inside inactive tab of '" + node.ID + "'"
+			}
+		}
+	case "Stepper":
+		children := orderedChildren(fields)
+		idx := activeStepIndex(fields, sources)
+		inActive := idx >= 0 && idx < len(children) && containsTarget(children[idx], targetID)
+		if !inActive && anyContainsTarget(children, targetID) {
+			return "node is inside inactive step of '" + node.ID + "'"
+		}
+	case "Switch":
+		if branch, ok := activeSwitchBranch(fields, sources); ok && containsTarget(branch, targetID) {
+			return hiddenDetail(branch, sources, targetID)
+		}
+		if def, ok := asNode(fields["default"]); ok && containsTarget(def, targetID) {
+			return "node is inside untaken switch branch of '" + node.ID + "'"
+		}
+		if cases, ok := fields["cases"].(wire.Arr); ok {
+			for _, item := range cases {
+				if c, ok := item.(wire.Obj); ok {
+					if child, ok := asNode(c.Fields["child"]); ok && containsTarget(child, targetID) {
+						return "node is inside untaken switch branch of '" + node.ID + "'"
+					}
+				}
+			}
+		}
+	case "FragmentDecl":
+		if body, ok := asNode(fields["body"]); ok && containsTarget(body, targetID) {
+			return "node is inside unexpanded fragment declaration '" + node.ID + "'"
+		}
+	}
+
+	for _, child := range shownChildrenOf(node, sources) {
+		if detail := hiddenDetail(child, sources, targetID); detail != "" {
+			return detail
+		}
+	}
+	return "node is not shown"
+}
+
+func tabTargetIndex(fields map[string]wire.Value, payload string) (int, bool) {
+	if payload == "" {
+		return 0, false
+	}
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(payload), &obj); err != nil {
+		return 0, false
+	}
+	if rawIdx, ok := obj["index"].(float64); ok {
+		return int(rawIdx), true
+	}
+	if tag, ok := obj["value"].(string); ok {
+		if tags, ok := fields["tabTags"].(wire.Arr); ok {
+			for i, item := range tags {
+				if s, ok := item.(wire.Str); ok && string(s) == tag {
+					return i, true
+				}
+			}
+		}
+	}
+	return 0, false
+}
+
+func disabledDetail(node wire.Node, sources renderer.BindingSources, ev Event) string {
+	fields := node.Kind.Fields
+	switch node.Kind.Tag {
+	case "Button", "Select", "Form", "FileUpload", "Toggle":
+		if isDisabledBinding(fields["disabled"], sources) {
+			return "control is disabled"
+		}
+	case "Tabs":
+		headers, ok := fields["tabHeaders"].(wire.Arr)
+		if !ok {
+			return ""
+		}
+		idx, ok := tabTargetIndex(fields, ev.Payload)
+		if !ok || idx < 0 || idx >= len(headers) {
+			return ""
+		}
+		if header, ok := headers[idx].(wire.Obj); ok {
+			if isDisabledBinding(header.Fields["disabled"], sources) {
+				return "tab is disabled"
+			}
+		}
+	}
+	return ""
 }

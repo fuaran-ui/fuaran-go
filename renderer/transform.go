@@ -795,3 +795,57 @@ func fieldCaption(field *dataframe.SchemaEntry) string {
 	}
 	return ""
 }
+
+// ── Exported binding & visibility queries for host gates (Phase 3354) ────────
+
+// ResolveBool resolves a boolean binding against sources using the renderer's
+// canonical scalar-boolean rules (Static, State, Filter, Query, Selection,
+// Expr, Transform, and declared defaults).
+func ResolveBool(binding wire.Value, sources BindingSources) (bool, bool, error) {
+	return resolveScalarBool(binding, sources)
+}
+
+// ResolveInt resolves an integer binding against sources using the renderer's
+// canonical binding resolution (including declared defaults).
+func ResolveInt(binding wire.Value, sources BindingSources) (int, bool, error) {
+	resolved, err := resolveBindingAt(binding, sources, idl.TInt)
+	if v, ok := resolved.(wire.Int); ok {
+		return int(v), true, err
+	}
+	return 0, false, err
+}
+
+// ResolveScalarText resolves a text binding against sources using the
+// renderer's canonical scalar-text rules.
+func ResolveScalarText(binding wire.Value, sources BindingSources) (string, bool, error) {
+	return resolveScalarText(binding, sources)
+}
+
+// IsNodeVisible evaluates a node's `visible` predicate using the renderer's
+// canonical visibility rule (hidden only on a resolved false).
+func IsNodeVisible(node wire.Node, sources BindingSources) (bool, error) {
+	return isNodeVisible(node, sources)
+}
+
+// SwitchSelector resolves a Switch node's selector (`stateKey` or `on`)
+// identically to the server-HTML renderer.
+func SwitchSelector(fields map[string]wire.Value, sources BindingSources) (string, bool) {
+	if key, ok := fields["stateKey"].(wire.Str); ok {
+		if current, found := sources.Values[string(key)]; found {
+			return displayString(current), true
+		}
+		return "", false
+	}
+	if on, ok := fields["on"]; ok {
+		if resolved, ok, _ := resolveScalarText(on, sources); ok {
+			return resolved, true
+		}
+	}
+	return "", false
+}
+
+// SelectSwitchCase picks the first matching Switch case child (by literal
+// `match` or `when` predicate) using the renderer's canonical selection rules.
+func SelectSwitchCase(cases wire.Value, selector string, selectorResolved bool, sources BindingSources) (wire.Node, bool, error) {
+	return selectSwitchCase(cases, selector, selectorResolved, sources)
+}

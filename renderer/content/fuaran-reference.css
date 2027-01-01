@@ -2430,7 +2430,7 @@ html[data-fuaran-disconnected]::before {
        symmetric, so no inline-axis mirroring applies.
    ============================================================================ */
 
-/* fuaran-vocabulary-fingerprint: fv1:ab4f9522400b4a51
+/* fuaran-vocabulary-fingerprint: fv1:24f5db75cbff2ce0
    The class vocabulary this stylesheet is written against. A host
    serving this file can assert it matches the renderer emitting the classes —
    see docs/HOST-STYLING-CHECKLIST.md §1.5d for the contract and the recommended
@@ -4582,7 +4582,9 @@ body {
 
 .fuaran-grid-ssr-placeholder,
 .fuaran-chart-ssr-placeholder,
-.fuaran-map-ssr-placeholder {
+.fuaran-map-ssr-placeholder,
+.fuaran-grid-loading,
+.fuaran-chart-loading {
   background: var(--fuaran-tone-subdued-bg, #f3f4f6);
   border: var(--fuaran-border-width, 1px) dashed var(--fuaran-tone-default-border, #e5e7eb);
   border-radius: var(--fuaran-radius-md, 6px);

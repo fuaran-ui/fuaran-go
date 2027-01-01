@@ -829,3 +829,25 @@ All the option lists (`Select`, `Combobox`, `Tokens` and these two) are now read
 of them, where a `Select`, a `Combobox` and a `Tokens` field each offered one named `<opaque>`.
 
 It rides the current unreleased version.
+
+## The dispatch gate refuses disabled and unshown nodes — Phase 3354
+
+`serverdriven.Session.Step` now checks whether the target node is **shown** and **enabled** against
+the session's current `renderer.BindingSources` before event legitimacy and before running the host
+handler (check order: existence -> shown -> enabled -> event -> payload -> host policy):
+
+- **Shown:** refuses events targeting a node whose own or ancestor `visible` resolves to `false`, or
+  sitting inside a closed `Disclosure`, a closed `Modal`, an inactive `Tabs` panel (`activeTag` /
+  `tabTags`, then `activeIndex`), an inactive `Stepper` step, an untaken `Switch` branch (`match` or
+  `when` predicate, else `default`), or a zero-paint `FragmentDecl` body. A closed `Disclosure`,
+  `Tabs`, or `Stepper` node itself stays interactive; envelope `fallback` / `state` alternatives on a
+  visible node remain reachable.
+- **Enabled:** refuses events targeting a disabled `Button`, `Select`, `Form`, `FileUpload`, or
+  `Toggle`, or a `Tabs` click targeting a disabled `tabHeaders` entry.
+- **Rejection reason (breaking on exhaustive switches over `serverdriven.RejectReason`):** adds
+  `serverdriven.ReasonNodeUnavailable` (`"NodeUnavailable"`), carrying the target `NodeID` and a
+  log-safe detail message. `Session` gains `WithSources` and `WithSourcesProvider` so hosts thread
+  live state into the gate.
+
+This host declares no stability policy yet (pre-1.0), so the change is recorded here and in `doc.go`
+rather than in a `STABILITY.md` it does not have; it rides the current unreleased version.

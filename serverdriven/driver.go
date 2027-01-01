@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/fuaran-ui/fuaran-go/ops"
+	"github.com/fuaran-ui/fuaran-go/renderer"
 	"github.com/fuaran-ui/fuaran-go/wire"
 )
 
@@ -22,6 +23,12 @@ const (
 	// ReasonUnknownNode — the event targets a node absent from the current
 	// server tree (a stale or forged id).
 	ReasonUnknownNode RejectReason = "UnknownNode"
+	// ReasonNodeUnavailable — the target node exists in the server tree, but is
+	// not currently shown (hidden via visible=false, inside a closed disclosure
+	// or modal, an inactive tab or stepper step, an untaken switch branch, or
+	// an unexpanded fragment declaration) or is disabled against the session's
+	// current state (Phase 3354).
+	ReasonNodeUnavailable RejectReason = "NodeUnavailable"
 	// ReasonIllegitimateEvent — the event is not one the node's kind accepts
 	// (a Button does not accept a value-change, etc.).
 	ReasonIllegitimateEvent RejectReason = "IllegitimateEvent"
@@ -80,6 +87,7 @@ type Session struct {
 	tree    wire.Node
 	handler Handler
 	gate    *CapabilityGate
+	sources func() renderer.BindingSources
 	onPanic func(nodeID string, recovered any)
 }
 
@@ -98,6 +106,30 @@ func NewSession(tree wire.Node, handler Handler) *Session {
 func (s *Session) WithCapabilityGate(gate CapabilityGate) *Session {
 	s.gate = &gate
 	return s
+}
+
+// WithSources configures static binding sources for dispatch-gate evaluation
+// (disabled controls, node visibility, disclosure/modal open state, active
+// tab/step, and switch selectors). For state that mutates across steps, use
+// WithSourcesProvider.
+func (s *Session) WithSources(sources renderer.BindingSources) *Session {
+	s.sources = func() renderer.BindingSources { return sources }
+	return s
+}
+
+// WithSourcesProvider configures a per-step provider of the session's current
+// binding sources so dispatch-gate checks resolve state-bound disabled and
+// visibility slots against live host state on every Step.
+func (s *Session) WithSourcesProvider(provider func() renderer.BindingSources) *Session {
+	s.sources = provider
+	return s
+}
+
+func (s *Session) currentSources() renderer.BindingSources {
+	if s.sources != nil {
+		return s.sources()
+	}
+	return renderer.BindingSources{}
 }
 
 // WithOnHandlerPanic registers a sink for a recovered handler panic. The reject
@@ -129,6 +161,9 @@ func (s *Session) Step(ev Event) ([]wire.Obj, *Reject) {
 	if !found {
 		return nil, &Reject{Reason: ReasonUnknownNode, NodeID: ev.NodeID,
 			Message: "unknown node '" + ev.NodeID + "' (stale or forged id)"}
+	}
+	if reject := checkNodeAvailability(s.tree, s.currentSources(), node, ev); reject != nil {
+		return nil, reject
 	}
 	if !legitimateEvents(node.Kind.Tag)[ev.Event] {
 		return nil, &Reject{Reason: ReasonIllegitimateEvent, NodeID: ev.NodeID,

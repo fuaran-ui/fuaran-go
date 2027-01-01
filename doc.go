@@ -21,6 +21,23 @@ package fuarango
 
 // Version is the pre-release version of the fuaran-go host.
 //
+// 0.0.6-alpha also carries Phase 3354, BREAKING on the serverdriven reject
+// reason vocabulary: serverdriven.RejectReason gains ReasonNodeUnavailable
+// ("NodeUnavailable"), and Session.Step enforces the six-step inbound gate
+// order (existence -> shown -> enabled -> event -> payload -> host policy).
+// Events addressed to nodes hidden via visible=false or sitting inside a closed
+// Disclosure or Modal, an inactive Tabs panel or Stepper step, an untaken
+// Switch branch, or an unexpanded FragmentDecl, as well as events addressed to
+// disabled controls (Button, Select, Form, FileUpload, Toggle) or a disabled
+// Tabs header, are refused with ReasonNodeUnavailable carrying the node id
+// before the host handler runs. Session gains WithSources and
+// WithSourcesProvider so hosts supply live renderer.BindingSources for gate
+// evaluation, and renderer exports read-only ResolveBool, ResolveInt,
+// ResolveScalarText, IsNodeVisible, SwitchSelector, and SelectSwitchCase. A
+// consumer switching exhaustively over serverdriven.RejectReason adds a case
+// for ReasonNodeUnavailable. It rides the untagged draft, which already carries
+// a compile-breaking class.
+//
 // 0.0.6-alpha also carries Phase 2413, WIRE-VISIBLE and rides the announced
 // breaking cut: `Select.multiple` joins the omit-at-default rule. Its regenerated
 // wire/idl row declares the default `false`, so an explicit `"multiple":false`
