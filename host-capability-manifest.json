@@ -94,6 +94,9 @@
     "lowers-to": {
       "notApplicable": "this host carries no bounded program core for actions to lower onto (§30)"
     },
+    "markdown-streaming": {
+      "pending": "this host's Markdown renderer does not yet carry the streaming-tail stabiliser or MarkdownStreamingPolicy (WIRE_FORMAT section 14.2, Phase 3349)"
+    },
     "merge-conformance": "covered",
     "node-round-trip": "covered",
     "op-round-trip": "covered",

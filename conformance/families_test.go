@@ -102,6 +102,7 @@ var hostCorpusFamilies = map[string]any{
 	"decode-policy":                  familyNotApplicable("this host's decoder offers no §23 kind admission policy"),
 	"devtools-relay":                 familyNotApplicable("this host ships no devtools relay endpoint"),
 	"lowers-to":                      familyNotApplicable("this host carries no bounded program core for actions to lower onto (§30)"),
+	"markdown-streaming":             familyPending("this host's Markdown renderer does not yet carry the streaming-tail stabiliser or MarkdownStreamingPolicy (WIRE_FORMAT section 14.2, Phase 3349)"),
 	"repair":                         familyPending("this host has no §28 repair function yet"),
 	"stored-emissions":               familyPending("this host's suite does not yet run the stored-emission fixtures"),
 	"limits":                         "covered", // wire/limits_test.go, thememanifest/limits_test.go, renderer/limits_test.go & conformance/render_test.go
