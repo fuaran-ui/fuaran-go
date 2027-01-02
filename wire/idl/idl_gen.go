@@ -3,7 +3,7 @@
 package idl
 
 // SourceSHA256 is the SHA-256 of the idl.json bytes this file was generated from.
-const SourceSHA256 = "e4d34ec6c57006d0a49b585a19d9e2db65ee3e02cfc22d44b29d0a9b6a2201f5"
+const SourceSHA256 = "ae90174ae8a343b2259719f2a8bd9a1ba42cae811973d26e70acee826f72a519"
 
 // SourceVersion is the idl.json format version.
 const SourceVersion = 1
@@ -325,6 +325,10 @@ var (
 	KindSplitPanel = Kind{Tag: "SplitPanel", Category: "Layout", Fields: []Field{
 		{Name: "children", Optionality: Required, Type: Type{Kind: TList, Elem: &Type{Kind: TNode}}},
 		{Name: "weight", Optionality: Required, Type: Type{Kind: TFloat}},
+		{Name: "weightStateKey", Optionality: Optional, Type: Type{Kind: TStr}},
+		{Name: "collapsedStateKey", Optionality: Optional, Type: Type{Kind: TStr}},
+		{Name: "minWeight", Optionality: Optional, Type: Type{Kind: TFloat}},
+		{Name: "maxWeight", Optionality: Optional, Type: Type{Kind: TFloat}},
 	}}
 	KindStepper = Kind{Tag: "Stepper", Category: "Layout", Fields: []Field{
 		{Name: "activeStep", Optionality: OmitDefault, Default: "{\"$type\":\"Static\",\"value\":0}", Type: Type{Kind: TUnion, Name: "Binding", Args: []Type{{Kind: TInt}}}},

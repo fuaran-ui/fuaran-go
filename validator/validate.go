@@ -161,6 +161,8 @@ func walk(node wire.Node, path string, findings *[]Finding, seen map[string]bool
 		checkSliderControls(node.ID, node.Kind, "items", kindPath, findings)
 	case "DataGrid":
 		checkTreeGrid(node.ID, node.Kind, kindPath, findings)
+	case "SplitPanel":
+		checkSplitPanel(node.ID, node.Kind, kindPath, findings)
 	case "Button":
 		checkButtonMenu(node.ID, node.Kind, kindPath, findings)
 	}
@@ -585,6 +587,64 @@ func declaredFilterNames(value wire.Value, out map[string]bool) {
 	case wire.Obj:
 		for _, k := range sortedKeys(t.Fields) {
 			declaredFilterNames(t.Fields[k], out)
+		}
+	}
+}
+
+// checkSplitPanel enforces FUARAN228 (Phase 3342, D119): interactive SplitPanel field invariants.
+func checkSplitPanel(nodeID string, kind wire.Obj, kindPath string, findings *[]Finding) {
+	emit := func(field, problem string) {
+		*findings = append(*findings, Finding{
+			Code:     "FUARAN228",
+			Path:     kindPath + "." + field,
+			Message:  fmt.Sprintf("splitPanel '%s' declares invalid %s: %s (Phase 3342, D119)", nodeID, field, problem),
+			Severity: SeverityError,
+		})
+	}
+	for _, keyField := range []string{"weightStateKey", "collapsedStateKey"} {
+		if raw, present := kind.Fields[keyField]; present && raw != nil {
+			s, ok := raw.(wire.Str)
+			if !ok || strings.TrimSpace(string(s)) == "" {
+				emit(keyField, keyField+" must be a non-empty state key")
+			} else if strings.HasPrefix(string(s), "host.") {
+				emit(keyField, fmt.Sprintf("%s ('%s') must not start with the reserved 'host.' prefix", keyField, string(s)))
+			}
+		}
+	}
+	readBound := func(field string) (float64, bool, bool) {
+		raw, present := kind.Fields[field]
+		if !present || raw == nil {
+			return 0, false, true
+		}
+		var f float64
+		switch n := raw.(type) {
+		case wire.Float:
+			f = float64(n)
+		case wire.Int:
+			f = float64(n)
+		default:
+			emit(field, field+" must be a finite number in [0.05, 0.95]")
+			return 0, true, false
+		}
+		if math.IsNaN(f) || math.IsInf(f, 0) || f < 0.05 || f > 0.95 {
+			emit(field, field+" must be a finite number in [0.05, 0.95]")
+			return 0, true, false
+		}
+		return f, true, true
+	}
+	minV, hasMin, minOK := readBound("minWeight")
+	maxV, hasMax, maxOK := readBound("maxWeight")
+	if minOK && maxOK {
+		effMin := 0.05
+		if hasMin {
+			effMin = minV
+		}
+		effMax := 0.95
+		if hasMax {
+			effMax = maxV
+		}
+		if effMin > effMax {
+			emit("maxWeight", fmt.Sprintf("minWeight (%g) must not exceed maxWeight (%g)", effMin, effMax))
 		}
 	}
 }

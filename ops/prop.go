@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"math"
 	"strings"
 
 	"github.com/fuaran-ui/fuaran-go/wire"
@@ -166,6 +167,39 @@ func coerceBool(v wire.Value) coerced {
 	return coerced{detail: "expected a boolean"}
 }
 
+func coerceSplitStateKeyOpt(v wire.Value) coerced {
+	if v == nil || v == (wire.Null{}) {
+		return coerced{ok: true, value: nil}
+	}
+	r := coerceString(v)
+	if !r.ok {
+		return r
+	}
+	s := string(r.value.(wire.Str))
+	if strings.TrimSpace(s) == "" {
+		return coerced{detail: "SplitPanel state key must be a non-empty string"}
+	}
+	if strings.HasPrefix(s, "host.") {
+		return coerced{detail: "SplitPanel state key must not start with 'host.'"}
+	}
+	return r
+}
+
+func coerceSplitWeightBoundOpt(v wire.Value) coerced {
+	if v == nil || v == (wire.Null{}) {
+		return coerced{ok: true, value: nil}
+	}
+	r := coerceFloat(v)
+	if !r.ok {
+		return r
+	}
+	f := float64(r.value.(wire.Float))
+	if math.IsNaN(f) || math.IsInf(f, 0) || f < 0.05 || f > 0.95 {
+		return coerced{detail: "SplitPanel weight bound must be a finite number in [0.05, 0.95]"}
+	}
+	return r
+}
+
 func coerceString(v wire.Value) coerced {
 	if s, ok := wire.UnwrapStatic(v).(wire.Str); ok {
 		return coerced{ok: true, value: s}
@@ -278,8 +312,12 @@ var propFields = map[string]map[string]fieldEntry{
 		"Download": {wireKey: "download", coerce: coerceBool},
 	},
 	"SplitPanel": {
-		"Weight":   {wireKey: "weight", coerce: coerceFloat},
-		"Children": {wireKey: "children", notSupported: true},
+		"Weight":            {wireKey: "weight", coerce: coerceFloat},
+		"WeightStateKey":    {wireKey: "weightStateKey", coerce: coerceSplitStateKeyOpt},
+		"CollapsedStateKey": {wireKey: "collapsedStateKey", coerce: coerceSplitStateKeyOpt},
+		"MinWeight":         {wireKey: "minWeight", coerce: coerceSplitWeightBoundOpt},
+		"MaxWeight":         {wireKey: "maxWeight", coerce: coerceSplitWeightBoundOpt},
+		"Children":          {wireKey: "children", notSupported: true},
 	},
 	"Tabs": {
 		"Orientation": {wireKey: "orientation", coerce: coerceOrientation},
@@ -447,7 +485,31 @@ func updateField(field string, value wire.Value, kind wire.Obj) fieldOutcome {
 		}
 		return fieldOutcome{tag: outcomeTypeMismatch, detail: result.detail}
 	}
-	return fieldOutcome{tag: outcomeUpdated, kind: withKindField(kind, entry.wireKey, result.value)}
+	updatedKind := withKindField(kind, entry.wireKey, result.value)
+	if kind.Tag == "SplitPanel" {
+		effMin := 0.05
+		if v, ok := updatedKind.Fields["minWeight"]; ok {
+			switch n := v.(type) {
+			case wire.Float:
+				effMin = float64(n)
+			case wire.Int:
+				effMin = float64(n)
+			}
+		}
+		effMax := 0.95
+		if v, ok := updatedKind.Fields["maxWeight"]; ok {
+			switch n := v.(type) {
+			case wire.Float:
+				effMax = float64(n)
+			case wire.Int:
+				effMax = float64(n)
+			}
+		}
+		if effMin > effMax {
+			return fieldOutcome{tag: outcomeTypeMismatch, detail: "SplitPanel 'minWeight' must not exceed 'maxWeight'"}
+		}
+	}
+	return fieldOutcome{tag: outcomeUpdated, kind: updatedKind}
 }
 
 // ── The §3.4 path grammar (hand-rolled, no regex — reference-parser parity) ──

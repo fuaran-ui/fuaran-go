@@ -5082,6 +5082,87 @@ func decodeButtonMenu(w *walkState, raw any, path string) Value {
 	return out
 }
 
+func decodeSplitPanelStateKey(w *walkState, raw any, path string) Value {
+	v := decodeString(w, raw, path)
+	s := string(v.(Str))
+	if strings.TrimSpace(s) == "" {
+		failExpecting(
+			CodeWrongType,
+			path,
+			"SplitPanel state key must be a non-empty, non-whitespace string (Phase 3342, D119)",
+			"a non-empty stateKey string",
+		)
+	}
+	if strings.HasPrefix(s, "host.") {
+		failExpecting(
+			CodeWrongType,
+			path,
+			fmt.Sprintf("SplitPanel state key ('%s') must not start with the reserved 'host.' prefix (Phase 3342, D119)", s),
+			"a stateKey outside the host-reserved 'host.' prefix",
+		)
+	}
+	return v
+}
+
+func decodeSplitPanelBound(w *walkState, raw any, path string) Value {
+	v := expectNumber(w, raw, path)
+	var f float64
+	switch n := v.(type) {
+	case Float:
+		f = float64(n)
+	case Int:
+		f = float64(n)
+	default:
+		failExpecting(CodeWrongType, path, "SplitPanel weight bound must be a finite number in [0.05, 0.95] (Phase 3342, D119)", "a finite number in [0.05, 0.95]")
+	}
+	if math.IsNaN(f) || math.IsInf(f, 0) || f < 0.05 || f > 0.95 {
+		failExpecting(
+			CodeWrongType,
+			path,
+			fmt.Sprintf("SplitPanel weight bound (%g) must be a finite number in [0.05, 0.95] (Phase 3342, D119)", f),
+			"a finite number in [0.05, 0.95]",
+		)
+	}
+	return v
+}
+
+func (handArms) armSplitPanel(w *walkState, obj map[string]any, path string) Obj {
+	s := newKindSpec(w, obj, path, &idl.KindSplitPanel)
+	s.field("children", decodeChildren)
+	s.field("weight", expectNumber)
+	s.field("weightStateKey", decodeSplitPanelStateKey)
+	s.field("collapsedStateKey", decodeSplitPanelStateKey)
+	s.field("minWeight", decodeSplitPanelBound)
+	s.field("maxWeight", decodeSplitPanelBound)
+	effMin := 0.05
+	if v, ok := s.fields["minWeight"]; ok {
+		switch n := v.(type) {
+		case Float:
+			effMin = float64(n)
+		case Int:
+			effMin = float64(n)
+		}
+	}
+	effMax := 0.95
+	if v, ok := s.fields["maxWeight"]; ok {
+		switch n := v.(type) {
+		case Float:
+			effMax = float64(n)
+		case Int:
+			effMax = float64(n)
+		}
+	}
+	if effMin > effMax {
+		failExpecting(
+			CodeWrongType,
+			path+".maxWeight",
+			fmt.Sprintf("SplitPanel minWeight (%g) must not exceed maxWeight (%g) (Phase 3342, D119)", effMin, effMax),
+			"a bound >= minWeight",
+		)
+	}
+	return s.build("SplitPanel")
+}
+
 func (handArms) armButton(w *walkState, obj map[string]any, path string) Obj {
 	s := newKindSpec(w, obj, path, &idl.KindButton)
 	s.field("disabled", decodeBindingBool)

@@ -851,21 +851,142 @@ func flexWeight(w float64) string {
 }
 
 func (r *renderer) splitPanelInto(sb *strings.Builder, fields map[string]wire.Value) {
-	leftW := 0.5
-	if w, ok := numericValue(fields["weight"]); ok {
-		leftW = max(0.0, min(1.0, w))
-	}
-	rightW := 1.0 - leftW
+	weightKey, hasWeightKey := fields["weightStateKey"].(wire.Str)
+	collapsedKey, hasCollapsedKey := fields["collapsedStateKey"].(wire.Str)
+	isInteractive := hasWeightKey || hasCollapsedKey
 	children := childNodesOf(fields)
-	sb.WriteString(`<div class="fuaran-layout-split-panel">`)
-	writeOpenTag(sb, "div", []attr{
-		{"class", "fuaran-split-pane fuaran-split-pane-left"},
+
+	if !isInteractive {
+		leftW := 0.5
+		if w, ok := numericValue(fields["weight"]); ok {
+			leftW = max(0.0, min(1.0, w))
+		}
+		rightW := 1.0 - leftW
+		sb.WriteString(`<div class="fuaran-layout-split-panel">`)
+		writeOpenTag(sb, "div", []attr{
+			{"class", "fuaran-split-pane fuaran-split-pane-left"},
+			{"style", "flex:" + flexWeight(leftW) + " 1 0"},
+		})
+		if len(children) > 0 {
+			r.renderNodeInto(sb, children[0])
+		}
+		sb.WriteString("</div>")
+		writeOpenTag(sb, "div", []attr{
+			{"class", "fuaran-split-pane fuaran-split-pane-right"},
+			{"style", "flex:" + flexWeight(rightW) + " 1 0"},
+		})
+		for _, c := range children[min(1, len(children)):] {
+			r.renderNodeInto(sb, c)
+		}
+		sb.WriteString("</div></div>")
+		return
+	}
+
+	rawMin := 0.05
+	if v, ok := numericValue(fields["minWeight"]); ok && !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0.05 && v <= 0.95 {
+		rawMin = v
+	}
+	rawMax := 0.95
+	if v, ok := numericValue(fields["maxWeight"]); ok && !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0.05 && v <= 0.95 {
+		rawMax = v
+	}
+	minW, maxW := rawMin, rawMax
+	if minW > maxW {
+		minW, maxW = 0.05, 0.95
+	}
+
+	fallbackW := 0.5
+	if w, ok := numericValue(fields["weight"]); ok && !math.IsNaN(w) && !math.IsInf(w, 0) {
+		fallbackW = w
+	}
+	rawW := fallbackW
+	if hasWeightKey {
+		if sv, present := r.sources.Values[string(weightKey)]; present {
+			if sw, ok := numericValue(sv); ok && !math.IsNaN(sw) && !math.IsInf(sw, 0) {
+				rawW = sw
+			}
+		}
+	}
+	effW := max(minW, min(maxW, rawW))
+
+	collapsed := false
+	if hasCollapsedKey {
+		if sv, present := r.sources.Values[string(collapsedKey)]; present {
+			if sbVal, ok := sv.(wire.Bool); ok {
+				collapsed = bool(sbVal)
+			}
+		}
+	}
+
+	leftW := effW
+	rightW := 1.0 - effW
+	if collapsed {
+		leftW = 0.0
+		rightW = 1.0
+	}
+	pctMin := int(math.Floor(minW*100.0 + 0.5))
+	pctMax := int(math.Floor(maxW*100.0 + 0.5))
+	pctNow := int(math.Floor(effW*100.0 + 0.5))
+	if collapsed {
+		pctNow = 0
+	}
+
+	outerClass := "fuaran-layout-split-panel fuaran-split-interactive"
+	outerAttrs := []attr{{"class", outerClass}}
+	if collapsed {
+		outerAttrs[0].value = "fuaran-layout-split-panel fuaran-split-interactive fuaran-split-collapsed"
+		outerAttrs = append(outerAttrs, attr{"data-collapsed", "true"})
+	}
+	writeOpenTag(sb, "div", outerAttrs)
+
+	leftClass := "fuaran-split-pane fuaran-split-pane-left"
+	if collapsed {
+		leftClass = "fuaran-split-pane fuaran-split-pane-left fuaran-split-pane-collapsed"
+	}
+	leftAttrs := []attr{
+		{"class", leftClass},
 		{"style", "flex:" + flexWeight(leftW) + " 1 0"},
-	})
+	}
+	if collapsed {
+		leftAttrs = append(leftAttrs, attr{"aria-hidden", "true"})
+	}
+	writeOpenTag(sb, "div", leftAttrs)
 	if len(children) > 0 {
 		r.renderNodeInto(sb, children[0])
 	}
 	sb.WriteString("</div>")
+
+	writeOpenTag(sb, "div", []attr{
+		{"class", "fuaran-split-divider"},
+		{"role", "separator"},
+		{"aria-orientation", "vertical"},
+		{"aria-valuemin", strconv.Itoa(pctMin)},
+		{"aria-valuemax", strconv.Itoa(pctMax)},
+		{"aria-valuenow", strconv.Itoa(pctNow)},
+		{"aria-label", "Resize panes"},
+		{"tabindex", "0"},
+	})
+	sb.WriteString("</div>")
+
+	if hasCollapsedKey {
+		expandedStr := "true"
+		labelStr := "Collapse pane"
+		glyph := "\u25c2"
+		if collapsed {
+			expandedStr = "false"
+			labelStr = "Expand pane"
+			glyph = "\u25b8"
+		}
+		writeOpenTag(sb, "button", []attr{
+			{"class", "fuaran-split-collapse-toggle"},
+			{"type", "button"},
+			{"aria-expanded", expandedStr},
+			{"aria-label", labelStr},
+		})
+		sb.WriteString(glyph)
+		sb.WriteString("</button>")
+	}
+
 	writeOpenTag(sb, "div", []attr{
 		{"class", "fuaran-split-pane fuaran-split-pane-right"},
 		{"style", "flex:" + flexWeight(rightW) + " 1 0"},
