@@ -159,6 +159,8 @@ func walk(node wire.Node, path string, findings *[]Finding, seen map[string]bool
 		checkSliderControls(node.ID, node.Kind, "fields", kindPath, findings)
 	case "Filters":
 		checkSliderControls(node.ID, node.Kind, "items", kindPath, findings)
+	case "DataGrid":
+		checkTreeGrid(node.ID, node.Kind, kindPath, findings)
 	}
 
 	checkInertControl(node, node.Kind, kindPath, findings)
@@ -585,6 +587,37 @@ func declaredFilterNames(value wire.Value, out map[string]bool) {
 	}
 }
 
+// checkTreeGrid enforces FUARAN226 (Phase 3340, D117): DataGrid hierarchical treegrid field invariants.
+func checkTreeGrid(nodeID string, kind wire.Obj, kindPath string, findings *[]Finding) {
+	emit := func(field, problem string) {
+		*findings = append(*findings, Finding{
+			Code:     "FUARAN226",
+			Path:     kindPath + "." + field,
+			Message:  fmt.Sprintf("grid '%s' declares invalid treegrid %s: %s (Phase 3340, D117)", nodeID, field, problem),
+			Severity: SeverityError,
+		})
+	}
+	if rawPK, present := kind.Fields["parentKeyField"]; present && rawPK != nil {
+		pk, pkOK := rawPK.(wire.Str)
+		rk, rkOK := kind.Fields["rowKeyField"].(wire.Str)
+		if !pkOK || strings.TrimSpace(string(pk)) == "" {
+			emit("parentKeyField", "parentKeyField must be a non-empty, non-whitespace field name")
+		} else if !rkOK || strings.TrimSpace(string(rk)) == "" {
+			emit("parentKeyField", "parentKeyField requires a non-empty rowKeyField")
+		} else if pk == rk {
+			emit("parentKeyField", fmt.Sprintf("parentKeyField ('%s') must differ from rowKeyField", string(pk)))
+		}
+	}
+	if rawEK, present := kind.Fields["expandedStateKey"]; present && rawEK != nil {
+		ek, ekOK := rawEK.(wire.Str)
+		if !ekOK || strings.TrimSpace(string(ek)) == "" {
+			emit("expandedStateKey", "expandedStateKey must be a non-empty, non-whitespace State key")
+		} else if strings.HasPrefix(string(ek), "host.") {
+			emit("expandedStateKey", fmt.Sprintf("expandedStateKey ('%s') must not start with the reserved 'host.' prefix", string(ek)))
+		}
+	}
+}
+
 // gridOwnStateKeys collects (gridNodeID, key) for every DataGrid's own
 // `pageStateKey` and `windowStateKey` (Phase 1892). The page rule (Phase 862)
 // and the window rule (Phase 1892) both have a host-slicing `Query` name that
@@ -594,7 +627,7 @@ func gridOwnStateKeys(value wire.Value, out map[[2]string]bool) {
 	switch t := value.(type) {
 	case wire.Node:
 		if t.Kind.Tag == "DataGrid" {
-			for _, field := range []string{"pageStateKey", "windowStateKey"} {
+			for _, field := range []string{"pageStateKey", "windowStateKey", "expandedStateKey"} {
 				if key, ok := t.Kind.Fields[field].(wire.Str); ok {
 					out[[2]string{t.ID, string(key)}] = true
 				}

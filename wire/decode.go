@@ -5095,6 +5095,42 @@ func (handArms) armFileUpload(w *walkState, obj map[string]any, path string) Obj
 	return s.build("FileUpload")
 }
 
+func decodeTreeGridParentKey(w *walkState, raw any, path string) Value {
+	v := decodeString(w, raw, path)
+	s := string(v.(Str))
+	if strings.TrimSpace(s) == "" {
+		failExpecting(
+			CodeWrongType,
+			path,
+			"parentKeyField must be a non-empty, non-whitespace field name (Phase 3340, D117)",
+			"non-empty parentKeyField string",
+		)
+	}
+	return v
+}
+
+func decodeTreeGridExpandedKey(w *walkState, raw any, path string) Value {
+	v := decodeString(w, raw, path)
+	s := string(v.(Str))
+	if strings.TrimSpace(s) == "" {
+		failExpecting(
+			CodeWrongType,
+			path,
+			"expandedStateKey must be a non-empty, non-whitespace State key (Phase 3340, D117)",
+			"non-empty expandedStateKey string",
+		)
+	}
+	if strings.HasPrefix(s, "host.") {
+		failExpecting(
+			CodeWrongType,
+			path,
+			fmt.Sprintf("expandedStateKey ('%s') must not start with the reserved 'host.' prefix (Phase 3340, D117)", s),
+			"user-space State key (the 'host.' prefix is reserved for host-owned state)",
+		)
+	}
+	return v
+}
+
 // 0.2.0 — editable omitted-when-false; `data` / `rows` alias `source`.
 func (handArms) armDataGrid(w *walkState, obj map[string]any, path string) Obj {
 	s := newKindSpec(w, obj, path, &idl.KindDataGrid)
@@ -5154,6 +5190,28 @@ func (handArms) armDataGrid(w *walkState, obj map[string]any, path string) Obj {
 	// renderer applies the window (Phase 1912: renderer.slicedGrid).
 	s.field("rowTotal", decodeBindingInt)
 	s.field("windowStateKey", decodeString)
+	// Phase 3340 (D117) — hierarchical expandable multi-column treegrid fields.
+	s.field("parentKeyField", decodeTreeGridParentKey)
+	s.field("expandedStateKey", decodeTreeGridExpandedKey)
+	if pk, ok := s.fields["parentKeyField"].(Str); ok {
+		rk, rkOK := s.fields["rowKeyField"].(Str)
+		if !rkOK || strings.TrimSpace(string(rk)) == "" {
+			failExpecting(
+				CodeWrongType,
+				path+".parentKeyField",
+				"DataGrid.parentKeyField requires a non-empty rowKeyField (Phase 3340, D117)",
+				"rowKeyField to be a non-empty string when parentKeyField is declared",
+			)
+		}
+		if pk == rk {
+			failExpecting(
+				CodeWrongType,
+				path+".parentKeyField",
+				fmt.Sprintf("DataGrid.parentKeyField ('%s') must differ from rowKeyField (Phase 3340, D117)", string(pk)),
+				"parentKeyField to differ from rowKeyField",
+			)
+		}
+	}
 	return s.build("DataGrid")
 }
 

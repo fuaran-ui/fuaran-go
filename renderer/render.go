@@ -2795,12 +2795,149 @@ func writeRowButton(sb *strings.Builder, disabled bool, label string) {
 //
 // Phase 1912 — the rows drawn are the window's. Where a window is in effect each
 // carries its aria-rowindex in the whole range, and the table its aria-rowcount.
-func (r *renderer) boundGridInto(sb *strings.Builder, columns []wire.Obj, hasRowAction bool, window presentedWindow) {
+type treeGridRow struct {
+	row         wire.Obj
+	key         string
+	level       int
+	hasChildren bool
+	isExpanded  bool
+}
+
+func usableTreeKey(k string) bool {
+	return k != "" && k != "<closure>"
+}
+
+func projectTreeKey(row wire.Obj, field string) string {
+	if field == "" {
+		return ""
+	}
+	val, present := row.Fields[field]
+	if !present || val == nil {
+		return ""
+	}
+	if _, isNull := val.(wire.Null); isNull {
+		return ""
+	}
+	return displayString(val)
+}
+
+func (r *renderer) readTreeGridExpandedOverride(key string, hasKey bool) (map[string]bool, bool) {
+	if !hasKey {
+		return nil, false
+	}
+	held, present := r.sources.Values[key]
+	if !present {
+		return nil, false
+	}
+	openSet := make(map[string]bool)
+	if arr, ok := held.(wire.Arr); ok {
+		for _, item := range arr {
+			if s, ok := item.(wire.Str); ok && string(s) != "" {
+				openSet[string(s)] = true
+			}
+		}
+	}
+	return openSet, true
+}
+
+func flattenTreeGridRows(rowKeyField, parentKeyField string, openSet map[string]bool, hasOverride bool, ordered []wire.Obj) []treeGridRow {
+	n := len(ordered)
+	if n == 0 {
+		return nil
+	}
+	keys := make([]string, n)
+	parentKeys := make([]string, n)
+	keyToFirst := make(map[string]int, n)
+	for i, row := range ordered {
+		k := projectTreeKey(row, rowKeyField)
+		p := projectTreeKey(row, parentKeyField)
+		keys[i] = k
+		parentKeys[i] = p
+		if usableTreeKey(k) {
+			if _, exists := keyToFirst[k]; !exists {
+				keyToFirst[k] = i
+			}
+		}
+	}
+	rawParent := make([]int, n)
+	for i, p := range parentKeys {
+		rawParent[i] = -1
+		if usableTreeKey(p) {
+			if idx, ok := keyToFirst[p]; ok {
+				rawParent[i] = idx
+			}
+		}
+	}
+	effectiveParent := make([]int, n)
+	for i := 0; i < n; i++ {
+		curr := rawParent[i]
+		steps := 0
+		onCycle := false
+		for curr >= 0 && !onCycle && steps <= n {
+			if curr == i {
+				onCycle = true
+			} else {
+				curr = rawParent[curr]
+				steps++
+			}
+		}
+		if onCycle {
+			effectiveParent[i] = -1
+		} else {
+			effectiveParent[i] = rawParent[i]
+		}
+	}
+	childrenBuckets := make([][]int, n)
+	var roots []int
+	for i, pIdx := range effectiveParent {
+		if pIdx < 0 {
+			roots = append(roots, i)
+		} else {
+			childrenBuckets[pIdx] = append(childrenBuckets[pIdx], i)
+		}
+	}
+	hasChildren := make([]bool, n)
+	isExpanded := make([]bool, n)
+	for i := 0; i < n; i++ {
+		hc := len(childrenBuckets[i]) > 0
+		hasChildren[i] = hc
+		if !hasOverride {
+			isExpanded[i] = hc
+		} else {
+			isExpanded[i] = hc && usableTreeKey(keys[i]) && openSet[keys[i]]
+		}
+	}
+	out := make([]treeGridRow, 0, n)
+	var visit func(idx, level int)
+	visit = func(idx, level int) {
+		out = append(out, treeGridRow{
+			row:         ordered[idx],
+			key:         keys[idx],
+			level:       level,
+			hasChildren: hasChildren[idx],
+			isExpanded:  isExpanded[idx],
+		})
+		if isExpanded[idx] {
+			for _, childIdx := range childrenBuckets[idx] {
+				visit(childIdx, level+1)
+			}
+		}
+	}
+	for _, r := range roots {
+		visit(r, 1)
+	}
+	return out
+}
+
+func (r *renderer) boundGridInto(sb *strings.Builder, columns []wire.Obj, hasRowAction bool, window presentedWindow, treeRows []treeGridRow, isTreeGrid bool, rowOffset int, hasExpandedKey bool) {
 	sb.WriteString(`<table class="fuaran-grid"`)
 	if count, ok := window.rowCount(); ok {
 		sb.WriteString(` aria-rowcount="`)
 		sb.WriteString(strconv.Itoa(count))
 		sb.WriteByte('"')
+	}
+	if isTreeGrid {
+		sb.WriteString(` role="treegrid"`)
 	}
 	sb.WriteString(`><thead><tr>`)
 	for _, col := range columns {
@@ -2819,8 +2956,44 @@ func (r *renderer) boundGridInto(sb *strings.Builder, columns []wire.Obj, hasRow
 			sb.WriteString(strconv.Itoa(index))
 			sb.WriteByte('"')
 		}
+		var treeMeta *treeGridRow
+		if isTreeGrid && rowOffset+rowIndex < len(treeRows) {
+			treeMeta = &treeRows[rowOffset+rowIndex]
+		}
+		if treeMeta != nil {
+			sb.WriteString(` role="row" aria-level="`)
+			sb.WriteString(strconv.Itoa(treeMeta.level))
+			sb.WriteByte('"')
+			if treeMeta.hasChildren {
+				if treeMeta.isExpanded {
+					sb.WriteString(` aria-expanded="true"`)
+				} else {
+					sb.WriteString(` aria-expanded="false"`)
+				}
+				if hasExpandedKey {
+					sb.WriteString(` tabindex="0"`)
+				}
+			}
+		}
 		sb.WriteByte('>')
-		for _, col := range columns {
+		for colIndex, col := range columns {
+			isLead := treeMeta != nil && colIndex == 0
+			tdOpen := `<td class="fuaran-grid-cell">`
+			if isLead {
+				tdOpen = `<td class="fuaran-grid-cell fuaran-grid-cell-tree-lead">`
+			}
+			leadPrefix := ""
+			if isLead && hasExpandedKey {
+				if treeMeta.hasChildren {
+					if treeMeta.isExpanded {
+						leadPrefix = `<button class="fuaran-grid-tree-toggle" type="button" aria-label="Collapse row">` + "\u25BE" + `</button>`
+					} else {
+						leadPrefix = `<button class="fuaran-grid-tree-toggle" type="button" aria-label="Expand row">` + "\u25B8" + `</button>`
+					}
+				} else {
+					leadPrefix = `<span class="fuaran-grid-tree-spacer" aria-hidden="true"></span>`
+				}
+			}
 			kindObj, hasKind := col.Fields["kind"].(wire.Obj)
 			ktype := ""
 			if hasKind {
@@ -2831,14 +3004,17 @@ func (r *renderer) boundGridInto(sb *strings.Builder, columns []wire.Obj, hasRow
 			}
 			switch ktype {
 			case "Button":
-				sb.WriteString(`<td class="fuaran-grid-cell">`)
+				sb.WriteString(tdOpen)
+				sb.WriteString(leadPrefix)
 				visible, disabled, label := evalRowButton(row, r.text(kindObj.Fields["label"]), kindObj.Fields)
 				if visible {
 					writeRowButton(sb, disabled, label)
 				}
 				sb.WriteString("</td>")
 			case "ButtonGroup":
-				sb.WriteString(`<td class="fuaran-grid-cell"><span class="fuaran-grid-cell-button-group">`)
+				sb.WriteString(tdOpen)
+				sb.WriteString(leadPrefix)
+				sb.WriteString(`<span class="fuaran-grid-cell-button-group">`)
 				if arr, ok := kindObj.Fields["buttons"].(wire.Arr); ok {
 					for _, rawItem := range arr {
 						item, ok := rawItem.(wire.Obj)
@@ -2853,7 +3029,9 @@ func (r *renderer) boundGridInto(sb *strings.Builder, columns []wire.Obj, hasRow
 				}
 				sb.WriteString("</span></td>")
 			default:
-				sb.WriteString(`<td class="fuaran-grid-cell"><span>`)
+				sb.WriteString(tdOpen)
+				sb.WriteString(leadPrefix)
+				sb.WriteString(`<span>`)
 				writeEscapedText(sb, gridCellText(col, row))
 				sb.WriteString("</span></td>")
 			}
@@ -3233,12 +3411,28 @@ func (r *renderer) slicedGridInto(sb *strings.Builder, columns []wire.Obj, rows 
 			ordered = permuted
 		}
 	}
+	var treeRows []treeGridRow
+	parentKeyField, isTreeGrid := fields["parentKeyField"].(wire.Str)
+	expandedKey, hasExpandedKey := fields["expandedStateKey"].(wire.Str)
+	if isTreeGrid {
+		rowKeyField, _ := fields["rowKeyField"].(wire.Str)
+		openSet, hasOverride := r.readTreeGridExpandedOverride(string(expandedKey), hasExpandedKey)
+		treeRows = flattenTreeGridRows(string(rowKeyField), string(parentKeyField), openSet, hasOverride, ordered)
+		flattened := make([]wire.Obj, len(treeRows))
+		for i, tr := range treeRows {
+			flattened[i] = tr.row
+		}
+		ordered = flattened
+	}
 	windowKey, windowed := fields["windowStateKey"].(wire.Str)
 	hostWindows := windowed && sourceHostSlicesOn(fields["source"], string(windowKey))
 	page, paged := r.gridPage(fields, len(ordered))
+	pageSliced := paged && !page.hostPages && !hostWindows
 	pageRows := ordered
-	if paged && !page.hostPages && !hostWindows {
+	pageOffset := 0
+	if pageSliced {
 		pageRows = sliceGridRowsToPage(page.size, page.page, ordered)
+		pageOffset = (page.page - 1) * page.size
 	}
 	window := presentedWindow{rows: pageRows}
 	if windowed {
@@ -3249,12 +3443,16 @@ func (r *renderer) slicedGridInto(sb *strings.Builder, columns []wire.Obj, rows 
 		descriptor, hasWindow := gridWindowOfValue(r.sources.Values[string(windowKey)])
 		window = presentGridWindow(hostWindows, total, hasTotal, descriptor, hasWindow, pageRows)
 	}
+	rowOffset := pageOffset
+	if windowed && !hostWindows {
+		rowOffset += window.offset
+	}
 	if !paged {
-		r.boundGridInto(sb, columns, hasRowAction, window)
+		r.boundGridInto(sb, columns, hasRowAction, window, treeRows, isTreeGrid, rowOffset, hasExpandedKey)
 		return
 	}
 	sb.WriteString(`<div class="fuaran-grid-paged">`)
-	r.boundGridInto(sb, columns, hasRowAction, window)
+	r.boundGridInto(sb, columns, hasRowAction, window, treeRows, isTreeGrid, rowOffset, hasExpandedKey)
 	status := "Page " + strconv.Itoa(page.page)
 	if page.hasLast {
 		status += " of " + strconv.Itoa(page.lastPage)

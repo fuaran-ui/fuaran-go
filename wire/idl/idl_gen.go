@@ -3,7 +3,7 @@
 package idl
 
 // SourceSHA256 is the SHA-256 of the idl.json bytes this file was generated from.
-const SourceSHA256 = "30e0c05349b53915b23611fe8a40fe09ff3399a96f397aee220d522da9b717e4"
+const SourceSHA256 = "1253abb397b4e24fcdc6abc1207cc276cab99123d729b3042c7298ecfd0482cc"
 
 // SourceVersion is the idl.json format version.
 const SourceVersion = 1
@@ -127,6 +127,8 @@ var (
 		{Name: "source", Optionality: Required, Type: Type{Kind: TUnion, Name: "Binding", Args: []Type{{Kind: THosted, Wire: "json"}}}},
 		{Name: "staticRows", Optionality: Optional, Type: Type{Kind: TRecord, Name: "StaticRows"}},
 		{Name: "onRowClick", Optionality: Optional, Type: Type{Kind: TFn, Wire: "<closure>"}},
+		{Name: "parentKeyField", Optionality: Optional, Type: Type{Kind: TStr}},
+		{Name: "expandedStateKey", Optionality: Optional, Type: Type{Kind: TStr}},
 	}}
 	KindDisclosure = Kind{Tag: "Disclosure", Category: "Layout", Fields: []Field{
 		{Name: "children", Optionality: Required, Type: Type{Kind: TList, Elem: &Type{Kind: TNode}}},
