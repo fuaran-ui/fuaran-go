@@ -428,6 +428,8 @@ func recordDecoder(t idl.Type) fieldDecoder {
 		return func(w *walkState, raw any, path string) Value { return decodeAccessibility(w, raw, path) }
 	case "ButtonGroupItem":
 		return decodeButtonGroupItem
+	case "ButtonMenuItem":
+		return decodeButtonMenuItem
 	case "DrawPoint":
 		return decodeDrawPoint
 	case "DrawStyle":

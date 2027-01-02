@@ -179,6 +179,8 @@ const (
 	MaxDocumentBytes = 33554432
 	// MaxMarkdownDepth bounds nested markdown blocks, links, images and emphasis runs (§21.10).
 	MaxMarkdownDepth = 32
+	// MaxButtonMenuItems bounds the secondary action items on ONE Button.menu (§21.13).
+	MaxButtonMenuItems = 32
 )
 
 // walkState carries one decode call's §21 counters. Created per call, threaded

@@ -169,6 +169,15 @@ func (s *Session) Step(ev Event) ([]wire.Obj, *Reject) {
 		return nil, &Reject{Reason: ReasonIllegitimateEvent, NodeID: ev.NodeID,
 			Message: "event '" + ev.Event + "' is not legitimate for a " + node.Kind.Tag}
 	}
+	if node.Kind.Tag == "Button" {
+		if idx, hasMenuIdx := buttonMenuTargetIndex(ev.Payload); hasMenuIdx {
+			menu, hasMenu := node.Kind.Fields["menu"].(wire.Arr)
+			if !hasMenu || idx < 0 || idx >= len(menu) {
+				return nil, &Reject{Reason: ReasonIllegitimateEvent, NodeID: ev.NodeID,
+					Message: "menuIndex is out of range for Button '" + ev.NodeID + "'"}
+			}
+		}
+	}
 
 	opsList, err, panicked := s.runHandler(ev)
 	if panicked != nil {

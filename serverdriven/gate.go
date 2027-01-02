@@ -479,10 +479,42 @@ func tabTargetIndex(fields map[string]wire.Value, payload string) (int, bool) {
 	return 0, false
 }
 
+func buttonMenuTargetIndex(payload string) (int, bool) {
+	if payload == "" {
+		return 0, false
+	}
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(payload), &obj); err != nil {
+		return 0, false
+	}
+	raw, exists := obj["menuIndex"]
+	if !exists {
+		return 0, false
+	}
+	f, ok := raw.(float64)
+	if !ok || f != float64(int(f)) {
+		return -1, true
+	}
+	return int(f), true
+}
+
 func disabledDetail(node wire.Node, sources renderer.BindingSources, ev Event) string {
 	fields := node.Kind.Fields
 	switch node.Kind.Tag {
-	case "Button", "Select", "Form", "FileUpload", "Toggle":
+	case "Button":
+		if isDisabledBinding(fields["disabled"], sources) {
+			return "control is disabled"
+		}
+		if idx, hasMenuIdx := buttonMenuTargetIndex(ev.Payload); hasMenuIdx {
+			if menu, ok := fields["menu"].(wire.Arr); ok && idx >= 0 && idx < len(menu) {
+				if item, ok := menu[idx].(wire.Obj); ok {
+					if dis, ok := item.Fields["disabled"].(wire.Bool); ok && bool(dis) {
+						return "menu item is disabled"
+					}
+				}
+			}
+		}
+	case "Select", "Form", "FileUpload", "Toggle":
 		if isDisabledBinding(fields["disabled"], sources) {
 			return "control is disabled"
 		}

@@ -2211,16 +2211,169 @@ func buttonVariantClass(style wire.Obj) string {
 
 func (r *renderer) button(node wire.Node, fields map[string]wire.Value, semanticAttrs []attr) string {
 	variant := buttonVariantClass(styleOf(node))
-	attrs := []attr{{"class", "fuaran-button fuaran-button-" + variant}}
-	if tooltip, ok := fields["tooltip"]; ok {
-		attrs = append(attrs, attr{"title", r.text(tooltip)})
-	}
-	// Before disabled, matching the reference server renderer's order.
-	attrs = append(attrs, semanticAttrs...)
+	baseBtnClass := "fuaran-button fuaran-button-" + variant
+	isDisabled := false
 	if v, ok := r.resolve(fields["disabled"]).(wire.Bool); ok && bool(v) {
-		attrs = append(attrs, attr{"disabled", ""})
+		isDisabled = true
 	}
-	return textElement("button", attrs, r.text(fields["label"]))
+	tooltip, hasTooltip := fields["tooltip"]
+	labelText := r.text(fields["label"])
+	menuItems, _ := fields["menu"].(wire.Arr)
+
+	if len(menuItems) == 0 {
+		attrs := []attr{{"class", baseBtnClass}}
+		if hasTooltip {
+			attrs = append(attrs, attr{"title", r.text(tooltip)})
+		}
+		// Before disabled, matching the reference server renderer's order.
+		attrs = append(attrs, semanticAttrs...)
+		if isDisabled {
+			attrs = append(attrs, attr{"disabled", ""})
+		}
+		return textElement("button", attrs, labelText)
+	}
+
+	// Phase 3341 (D118; WIRE_FORMAT §3.6.54) — deterministic zero-JS <details>
+	// disclosure floor matching F# ElementPlan.InputPlan.button.
+	iconSpan := func(v wire.Value) string {
+		if ic, ok := v.(wire.Str); ok && string(ic) != "" {
+			return element("span", []attr{
+				{"class", "fuaran-icon fuaran-button-icon"},
+				{"data-icon", string(ic)},
+				{"aria-hidden", "true"},
+			}, "")
+		}
+		return ""
+	}
+
+	chevronHTML := textElement("span", []attr{
+		{"class", "fuaran-button-menu-chevron"},
+		{"aria-hidden", "true"},
+	}, "▾")
+
+	var itemsHTML strings.Builder
+	for idx, rawItem := range menuItems {
+		item, ok := rawItem.(wire.Obj)
+		if !ok {
+			continue
+		}
+		ifields := item.Fields
+		itemLabel := r.text(ifields["label"])
+		itemDisabled := isDisabled
+		if d, ok := ifields["disabled"].(wire.Bool); ok && bool(d) {
+			itemDisabled = true
+		}
+		itemClass := "fuaran-button-menu-item"
+		if tone, ok := ifields["tone"].(wire.Str); ok && string(tone) != "" && string(tone) != "Default" {
+			itemClass += " fuaran-button-menu-item-" + strings.ToLower(string(tone))
+		}
+		itemAttrs := []attr{
+			{"class", itemClass},
+			{"type", "button"},
+			{"role", "menuitem"},
+			{"data-menu-index", strconv.Itoa(idx)},
+		}
+		if act, ok := ifields["action"].(wire.Obj); ok && act.Tag == "CommitLocal" {
+			if commitID, ok := act.Fields["nodeId"].(wire.Str); ok {
+				itemAttrs = append(itemAttrs, attr{"data-fuaran-commit", string(commitID)})
+			}
+		}
+		if itemDisabled {
+			itemAttrs = append(itemAttrs, attr{"aria-disabled", "true"}, attr{"disabled", "true"})
+		}
+		if icHTML := iconSpan(ifields["icon"]); icHTML != "" {
+			itemsHTML.WriteString(element("button", itemAttrs, icHTML+escapeText(itemLabel)))
+		} else {
+			itemsHTML.WriteString(textElement("button", itemAttrs, itemLabel))
+		}
+	}
+
+	menuListHTML := element("div", []attr{
+		{"class", "fuaran-button-menu-list"},
+		{"role", "menu"},
+	}, itemsHTML.String())
+
+	onClick, hasOnClick := fields["onClick"]
+	if hasOnClick {
+		if _, isNull := onClick.(wire.Null); isNull {
+			hasOnClick = false
+		}
+	}
+	btnIconHTML := iconSpan(fields["icon"])
+
+	if !hasOnClick {
+		detailsClass := "fuaran-button-menu"
+		if isDisabled {
+			detailsClass += " fuaran-button-menu-disabled"
+		}
+		detailsAttrs := []attr{{"class", detailsClass}}
+		if isDisabled {
+			detailsAttrs = append(detailsAttrs, attr{"aria-disabled", "true"})
+		}
+
+		summaryAttrs := []attr{{"class", baseBtnClass + " fuaran-button-menu-trigger"}}
+		if hasTooltip {
+			summaryAttrs = append(summaryAttrs, attr{"title", r.text(tooltip)})
+		}
+		summaryAttrs = append(summaryAttrs, semanticAttrs...)
+		if isDisabled {
+			summaryAttrs = append(summaryAttrs, attr{"aria-disabled", "true"}, attr{"tabindex", "-1"})
+		}
+
+		summaryInner := btnIconHTML + escapeText(labelText) + chevronHTML
+		return element("details", detailsAttrs, element("summary", summaryAttrs, summaryInner)+menuListHTML)
+	}
+
+	primaryAttrs := []attr{
+		{"class", baseBtnClass + " fuaran-button-split-primary"},
+		{"type", "button"},
+	}
+	if hasTooltip {
+		primaryAttrs = append(primaryAttrs, attr{"title", r.text(tooltip)})
+	}
+	if act, ok := onClick.(wire.Obj); ok && act.Tag == "CommitLocal" {
+		if commitID, ok := act.Fields["nodeId"].(wire.Str); ok {
+			primaryAttrs = append(primaryAttrs, attr{"data-fuaran-commit", string(commitID)})
+		}
+	}
+	primaryAttrs = append(primaryAttrs, semanticAttrs...)
+	if isDisabled {
+		primaryAttrs = append(primaryAttrs, attr{"disabled", "true"})
+	}
+	var primaryHTML string
+	if btnIconHTML != "" {
+		primaryHTML = element("button", primaryAttrs, btnIconHTML+escapeText(labelText))
+	} else {
+		primaryHTML = textElement("button", primaryAttrs, labelText)
+	}
+
+	moreLabel := "More actions"
+	if strings.TrimSpace(labelText) != "" {
+		moreLabel = "More actions for " + labelText
+	}
+	summaryAttrs := []attr{
+		{"class", baseBtnClass + " fuaran-button-menu-trigger fuaran-button-split-trigger"},
+		{"aria-label", moreLabel},
+	}
+	if isDisabled {
+		summaryAttrs = append(summaryAttrs, attr{"aria-disabled", "true"}, attr{"tabindex", "-1"})
+	}
+
+	detailsAttrs := []attr{{"class", "fuaran-button-menu"}}
+	if isDisabled {
+		detailsAttrs = append(detailsAttrs, attr{"aria-disabled", "true"})
+	}
+	disclosureHTML := element("details", detailsAttrs, element("summary", summaryAttrs, chevronHTML)+menuListHTML)
+
+	splitClass := "fuaran-button-split"
+	if isDisabled {
+		splitClass += " fuaran-button-menu-disabled"
+	}
+	splitAttrs := []attr{{"class", splitClass}, {"role", "group"}}
+	if isDisabled {
+		splitAttrs = append(splitAttrs, attr{"aria-disabled", "true"})
+	}
+	return element("div", splitAttrs, primaryHTML+disclosureHTML)
 }
 
 func (r *renderer) toggleControl(fields map[string]wire.Value) string {

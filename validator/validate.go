@@ -161,6 +161,8 @@ func walk(node wire.Node, path string, findings *[]Finding, seen map[string]bool
 		checkSliderControls(node.ID, node.Kind, "items", kindPath, findings)
 	case "DataGrid":
 		checkTreeGrid(node.ID, node.Kind, kindPath, findings)
+	case "Button":
+		checkButtonMenu(node.ID, node.Kind, kindPath, findings)
 	}
 
 	checkInertControl(node, node.Kind, kindPath, findings)
@@ -614,6 +616,57 @@ func checkTreeGrid(nodeID string, kind wire.Obj, kindPath string, findings *[]Fi
 			emit("expandedStateKey", "expandedStateKey must be a non-empty, non-whitespace State key")
 		} else if strings.HasPrefix(string(ek), "host.") {
 			emit("expandedStateKey", fmt.Sprintf("expandedStateKey ('%s') must not start with the reserved 'host.' prefix", string(ek)))
+		}
+	}
+}
+
+// checkButtonMenu enforces FUARAN227 (Phase 3341, D118): Button action-menu invariants.
+func checkButtonMenu(nodeID string, kind wire.Obj, kindPath string, findings *[]Finding) {
+	emit := func(subpath, problem string) {
+		*findings = append(*findings, Finding{
+			Code:     "FUARAN227",
+			Path:     subpath,
+			Message:  fmt.Sprintf("button '%s' declares invalid action menu: %s (Phase 3341, D118)", nodeID, problem),
+			Severity: SeverityError,
+		})
+	}
+
+	hasOnClick := isPresentNonNull(kind.Fields, "onClick")
+	var menuItems wire.Arr
+	if arr, ok := kind.Fields["menu"].(wire.Arr); ok {
+		menuItems = arr
+	}
+
+	if !hasOnClick && len(menuItems) == 0 {
+		emit(kindPath, "button must declare either onClick or at least one menu item")
+	}
+	if len(menuItems) > wire.MaxButtonMenuItems {
+		emit(
+			kindPath+".menu",
+			fmt.Sprintf("menu length %d exceeds the maximum of %d items (WIRE_FORMAT 21.13)", len(menuItems), wire.MaxButtonMenuItems),
+		)
+	}
+
+	for i, rawItem := range menuItems {
+		item, ok := rawItem.(wire.Obj)
+		if !ok {
+			continue
+		}
+		itemPath := fmt.Sprintf("%s.menu[%d]", kindPath, i)
+		switch lbl := item.Fields["label"].(type) {
+		case wire.Str:
+			if strings.TrimSpace(string(lbl)) == "" {
+				emit(itemPath+".label", fmt.Sprintf("menu[%d].label must be a non-empty, non-whitespace string", i))
+			}
+		case wire.Obj:
+			if lbl.Tag == "Literal" {
+				if txt, ok := lbl.Fields["text"].(wire.Str); ok && strings.TrimSpace(string(txt)) == "" {
+					emit(itemPath+".label", fmt.Sprintf("menu[%d].label must be a non-empty, non-whitespace string", i))
+				}
+			}
+		}
+		if icon, hasIcon := item.Fields["icon"].(wire.Str); hasIcon && strings.TrimSpace(string(icon)) == "" {
+			emit(itemPath+".icon", fmt.Sprintf("menu[%d].icon must be a non-empty, non-whitespace icon identifier", i))
 		}
 	}
 }

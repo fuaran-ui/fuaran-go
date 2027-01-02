@@ -5032,12 +5032,77 @@ func (handArms) armScrollArea(w *walkState, obj map[string]any, path string) Obj
 	return s.build("ScrollArea")
 }
 
+func decodeButtonMenuItem(w *walkState, raw any, path string) Value {
+	obj := expectObject(raw, path)
+	s := newRecordSpec(w, obj, path, &idl.RecordButtonMenuItem)
+	s.field("action", decodeAction)
+	s.field("disabled", decodeBool)
+	s.field("icon", func(w *walkState, raw any, p string) Value {
+		v := decodeString(w, raw, p)
+		if strings.TrimSpace(string(v.(Str))) == "" {
+			failExpecting(
+				CodeWrongType,
+				p,
+				"ButtonMenuItem.icon must be non-empty and non-whitespace when supplied (Phase 3341, D118)",
+				"non-empty icon string",
+			)
+		}
+		return v
+	})
+	s.field("label", func(w *walkState, raw any, p string) Value {
+		v := decodeTextSource(w, raw, p)
+		if lit, isLit := v.(Str); isLit && strings.TrimSpace(string(lit)) == "" {
+			failExpecting(
+				CodeWrongType,
+				p,
+				"ButtonMenuItem.label must be non-empty and non-whitespace (Phase 3341, D118)",
+				"non-empty ButtonMenuItem label",
+			)
+		}
+		return v
+	})
+	s.field("tone", decodeTone)
+	return s.build("")
+}
+
+func decodeButtonMenu(w *walkState, raw any, path string) Value {
+	arr := expectArray(raw, path)
+	if len(arr) > MaxButtonMenuItems {
+		failExpecting(
+			CodeLimitExceeded,
+			path,
+			fmt.Sprintf("button menu length %d exceeds the maximum of %d (WIRE_FORMAT 21.13)", len(arr), MaxButtonMenuItems),
+			fmt.Sprintf("at most %d button menu items", MaxButtonMenuItems),
+		)
+	}
+	out := make(Arr, len(arr))
+	for i, item := range arr {
+		out[i] = decodeButtonMenuItem(w, item, path+"["+strconv.Itoa(i)+"]")
+	}
+	return out
+}
+
 func (handArms) armButton(w *walkState, obj map[string]any, path string) Obj {
 	s := newKindSpec(w, obj, path, &idl.KindButton)
-	s.field("label", decodeTextSource)
-	s.field("onClick", decodeAction)
-	s.field("icon", decodeString)
 	s.field("disabled", decodeBindingBool)
+	s.field("icon", decodeString)
+	s.field("label", decodeTextSource)
+	_, rawMenuPresent := obj["menu"]
+	s.field("menu", decodeButtonMenu)
+	s.field("onClick", decodeAction)
+	_, hasOnClick := s.fields["onClick"]
+	menuArr, hasMenu := s.fields["menu"].(Arr)
+	if !hasOnClick && (!hasMenu || len(menuArr) == 0) {
+		if rawMenuPresent {
+			failExpecting(
+				CodeWrongType,
+				path+".menu",
+				"Button.menu cannot be empty when onClick is omitted (Phase 3341, D118)",
+				"a non-empty ButtonMenuItem list when onClick is omitted",
+			)
+		}
+		fail(CodeMissingField, path+".onClick", "missing required field 'onClick' (Button requires onClick or a non-empty menu)")
+	}
 	return s.build("Button")
 }
 
