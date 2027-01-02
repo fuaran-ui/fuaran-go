@@ -23,9 +23,11 @@ package renderer
 
 import (
 	"math"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/fuaran-ui/fuaran-go/dataframe"
 	"github.com/fuaran-ui/fuaran-go/ops"
@@ -138,6 +140,7 @@ type renderer struct {
 	expanding     map[string]bool
 	expandedNodes int
 	skeletonRows  int
+	themeScope    map[string]string
 }
 
 // note records a resolution error, first one wins. Nil is the ordinary case and
@@ -686,6 +689,9 @@ func (r *renderer) renderKindInto(sb *strings.Builder, node wire.Node, semanticA
 	case "Custom":
 		sb.WriteString(r.custom(fields))
 		return
+	case "Mount":
+		r.mountInto(sb, fields)
+		return
 	}
 	// Recognised-but-unhandled kind: render any children so the subtree is
 	// never silently dropped (the wrapper already carries the kind class).
@@ -803,6 +809,12 @@ func (r *renderer) boxInto(sb *strings.Builder, _ wire.Node, fields map[string]w
 
 	themeStyle, themeAttrs := sanitizeThemeScope(fields["themeScope"])
 	keyAttrs := boxKeyBindingAttrs(fields["keyBindings"])
+
+	prevScope := r.themeScope
+	if themeStyle != "" {
+		r.themeScope = mergeThemeScopeFromStyle(prevScope, themeStyle)
+		defer func() { r.themeScope = prevScope }()
+	}
 
 	if heading, ok := fields["heading"]; ok {
 		outerAttrs := []attr{{"class", roleClass + brk}}
@@ -1143,6 +1155,8 @@ func (r *renderer) modalInto(sb *strings.Builder, fields map[string]wire.Value) 
 		sb.WriteString("</div>")
 	}
 
+	overlayThemeStyle := formatThemeScopeStyle(r.themeScope)
+
 	if m, ok := fields["modality"].(wire.Str); ok && m == "Popover" {
 		attrs := []attr{{"class", "fuaran-popover"}}
 		if !isOpen {
@@ -1150,6 +1164,9 @@ func (r *renderer) modalInto(sb *strings.Builder, fields map[string]wire.Value) 
 		}
 		if a, ok := fields["anchor"].(wire.Str); ok {
 			attrs = append(attrs, attr{"data-fuaran-popover-anchor", string(a)})
+		}
+		if overlayThemeStyle != "" {
+			attrs = append(attrs, attr{"style", overlayThemeStyle})
 		}
 		writeOpenTag(sb, "div", attrs)
 		sb.WriteString(`<div class="fuaran-popover-surface" role="dialog">`)
@@ -1161,6 +1178,9 @@ func (r *renderer) modalInto(sb *strings.Builder, fields map[string]wire.Value) 
 	overlayAttrs := []attr{{"class", "fuaran-modal-overlay"}}
 	if !isOpen {
 		overlayAttrs = append(overlayAttrs, attr{"hidden", ""})
+	}
+	if overlayThemeStyle != "" {
+		overlayAttrs = append(overlayAttrs, attr{"style", overlayThemeStyle})
 	}
 	writeOpenTag(sb, "div", overlayAttrs)
 	sb.WriteString(`<div class="fuaran-modal-dialog" role="dialog" aria-modal="true">`)
@@ -3992,4 +4012,101 @@ func RenderHTMLWithEgress(node wire.Node, sources BindingSources, policy EgressP
 	sb.Grow(4096)
 	r.renderNodeInto(&sb, node)
 	return sb.String(), r.err
+}
+
+var (
+	rootThemeOnce sync.Once
+	rootThemeVars map[string]string
+	rootBlockRe   = regexp.MustCompile(`(?s):root\s*\{(.*?)\n\}`)
+	cssCommentRe  = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	rootDeclRe    = regexp.MustCompile(`(--fuaran-[a-z0-9-]+)\s*:\s*([^;]+);`)
+)
+
+func defaultRootThemeVars() map[string]string {
+	rootThemeOnce.Do(func() {
+		rootThemeVars = make(map[string]string, 191)
+		m := rootBlockRe.FindStringSubmatch(ReferenceCSS())
+		if len(m) < 2 {
+			return
+		}
+		body := cssCommentRe.ReplaceAllString(m[1], "")
+		for _, decl := range rootDeclRe.FindAllStringSubmatch(body, -1) {
+			if len(decl) >= 3 {
+				rootThemeVars[strings.TrimSpace(decl[1])] = strings.TrimSpace(decl[2])
+			}
+		}
+	})
+	return rootThemeVars
+}
+
+func rootAnchorVarName(name string) string {
+	if strings.HasPrefix(name, "--fuaran-") {
+		return "--fuaran-root-" + name[len("--fuaran-"):]
+	}
+	return name
+}
+
+func mergeThemeScopeFromStyle(outer map[string]string, themeStyle string) map[string]string {
+	merged := make(map[string]string, len(outer)+4)
+	for k, v := range outer {
+		merged[k] = v
+	}
+	for _, part := range strings.Split(themeStyle, ";") {
+		if idx := strings.IndexByte(part, ':'); idx > 0 {
+			merged[part[:idx]] = part[idx+1:]
+		}
+	}
+	return merged
+}
+
+func formatThemeScopeStyle(scope map[string]string) string {
+	if len(scope) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(scope))
+	for k := range scope {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, len(keys))
+	for i, k := range keys {
+		parts[i] = k + ":" + scope[k]
+	}
+	return strings.Join(parts, ";")
+}
+
+func formatMountReanchorStyle(scope map[string]string) string {
+	if len(scope) == 0 {
+		return ""
+	}
+	defaults := defaultRootThemeVars()
+	keys := make([]string, 0, len(scope))
+	for k := range scope {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, len(keys))
+	for i, k := range keys {
+		if defVal, ok := defaults[k]; ok {
+			parts[i] = k + ":var(" + rootAnchorVarName(k) + ", " + defVal + ")"
+		} else {
+			parts[i] = k + ":initial"
+		}
+	}
+	return strings.Join(parts, ";")
+}
+
+func (r *renderer) mountInto(sb *strings.Builder, fields map[string]wire.Value) {
+	scopeID := ""
+	if s, ok := fields["scopeId"].(wire.Str); ok {
+		scopeID = string(s)
+	}
+	attrs := []attr{
+		{"class", "fuaran-mount-placeholder"},
+		{"data-fuaran-mount-scope", scopeID},
+	}
+	if reanchor := formatMountReanchorStyle(r.themeScope); reanchor != "" {
+		attrs = append(attrs, attr{"style", reanchor})
+	}
+	writeTextElement(sb, "div", attrs, "[fuaran:mount '"+scopeID+"' — guest loader not attached]")
 }
